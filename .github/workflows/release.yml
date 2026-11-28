@@ -19,6 +19,7 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
       - name: Compare Cargo.toml version with existing tags
         id: ver
         run: |
@@ -59,6 +60,9 @@ jobs:
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
+
+      - name: Align Tauri Rust crates with NPM API
+        run: cargo update -p tauri -p tauri-build
 
       - name: Sync tauri.conf.json version with Cargo.toml
         shell: pwsh
