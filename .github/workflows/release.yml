@@ -61,9 +61,6 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Align Tauri Rust crates with NPM API
-        run: cargo update -p tauri -p tauri-build
-
       - name: Sync tauri.conf.json version with Cargo.toml
         shell: pwsh
         run: |
@@ -76,6 +73,7 @@ jobs:
         working-directory: crates/antipod-gui
         run: |
           npm install
+          npm install @tauri-apps/api@2.12 --no-save
           npx tauri icon ../../assets/icon.png
 
       - name: Run Rust unit tests
