@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::config::{load_state, save_state, AppConfig, LaunchMode, ProfileConfig};
@@ -82,6 +83,37 @@ pub fn unregister_runtime_state(profile_name: &str) {
     let _ = save_state(&state);
 }
 
+fn ensure_windows_user_dirs(home_dir: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(home_dir)?;
+
+    let real_home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+
+    for folder in ["Desktop", "Documents", "Downloads"] {
+        let link_path = home_dir.join(folder);
+        if fs::symlink_metadata(&link_path).is_ok() {
+            continue;
+        }
+
+        let mut linked = false;
+
+        #[cfg(windows)]
+        if let Some(ref real_profile) = real_home {
+            let target_path = real_profile.join(folder);
+            if target_path.exists() && target_path != link_path {
+                if junction::create(&target_path, &link_path).is_ok() {
+                    linked = true;
+                }
+            }
+        }
+
+        if !linked {
+            fs::create_dir_all(&link_path)?;
+        }
+    }
+
+    Ok(())
+}
+
 fn launch_profile_internal(
     cfg: &AppConfig,
     name: &str,
@@ -113,6 +145,13 @@ fn launch_profile_internal(
         cfg.isolate_extensions,
         &effective_project,
     )?;
+
+    ensure_windows_user_dirs(&paths.home).map_err(|e| {
+        CoreError::Process(format!(
+            "Ошибка подготовки папок пользователя в {}: {e}",
+            paths.home.display()
+        ))
+    })?;
 
     apply_titlebar_color(&paths.user_data, &profile.titlebar_color)?;
 
@@ -172,4 +211,30 @@ fn launch_profile_internal(
         pid,
         job,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_windows_user_dirs;
+    use std::fs;
+
+    #[test]
+    fn creates_standard_user_dirs_inside_home() {
+        let temp = std::env::temp_dir().join(format!(
+            "antipod_test_home_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp);
+
+        ensure_windows_user_dirs(&temp).expect("should create user dirs");
+
+        for folder in ["Desktop", "Documents", "Downloads"] {
+            assert!(
+                fs::symlink_metadata(temp.join(folder)).is_ok(),
+                "missing folder: {folder}"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&temp);
+    }
 }
