@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open, message } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
 
@@ -69,6 +69,7 @@ export default function App() {
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
+  const [showAbout, setShowAbout] = useState(false);
 
   const [mlApiUrl, setMlApiUrl] = useState("http://127.0.0.1:30898");
   const [mlApiToken, setMlApiToken] = useState("");
@@ -128,7 +129,7 @@ export default function App() {
           setMlProfiles(loaded);
         }
       } catch {
-        // MostLogin может быть не запущен при старте AntiPod — не мешаем работе
+        // MostLogin может быть не запущен при старте AntiPod
       }
     })();
   }, []);
@@ -168,9 +169,7 @@ export default function App() {
       const pid = await invoke<number>("open_chrome_oauth", { name: p.name });
       if (p.mostlogin_profile_id) {
         const pidPart = pid > 0 ? ` (PID ${pid})` : "";
-        setStatusMsg(
-          `Открыт профиль MostLogin для "${p.name}"${pidPart}`
-        );
+        setStatusMsg(`Открыт профиль MostLogin для "${p.name}"${pidPart}`);
       } else {
         setStatusMsg(`Открыт браузер для профиля "${p.name}"`);
       }
@@ -369,18 +368,6 @@ export default function App() {
     }
   }
 
-  async function handleAbout() {
-    await message(
-      "AntiPod — Нативный лаунчер и менеджер изолированных профилей Google Antigravity.\n\n" +
-        "Версия: v1.3.3\n" +
-        "Платформа: Windows x64 (Tauri v2 + Rust)\n" +
-        "Лицензия: Apache-2.0 (Open Source)\n\n" +
-        "Исходный код и релизы:\n" +
-        "https://github.com/pirotehnikng-cloud/antipod",
-      { title: "О программе", kind: "info" }
-    );
-  }
-
   return (
     <div className="container">
       <header className="header">
@@ -415,22 +402,10 @@ export default function App() {
             Релизы
           </button>
           <button
+            type="button"
             className="btn-info"
-            onClick={handleAbout}
+            onClick={() => setShowAbout(true)}
             title="О программе"
-            style={{
-              borderRadius: "50%",
-              width: "32px",
-              height: "32px",
-              padding: "0",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: "16px",
-              fontWeight: "bold",
-              lineHeight: "1",
-              minWidth: "auto",
-            }}
           >
             ⓘ
           </button>
@@ -708,6 +683,57 @@ export default function App() {
           </button>
         </div>
       </form>
+
+      {showAbout && (
+        <div className="modal-backdrop" onClick={() => setShowAbout(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2>О программе AntiPod</h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowAbout(false)}
+                title="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+            <p className="modal-desc">
+              Нативный лаунчер и менеджер изолированных профилей Google
+              Antigravity для Windows.
+            </p>
+            <div className="modal-info">
+              <div>
+                <strong>Версия:</strong> v1.3.4
+              </div>
+              <div>
+                <strong>Стек:</strong> Rust + Tauri v2 (Windows x64)
+              </div>
+              <div>
+                <strong>Лицензия:</strong> Apache-2.0 (Open Source)
+              </div>
+              <div>
+                <strong>Репозиторий:</strong>{" "}
+                <code>github.com/pirotehnikng-cloud/antipod</code>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  void handleOpenReleases();
+                }}
+              >
+                Открыть GitHub / Релизы
+              </button>
+              <button type="button" onClick={() => setShowAbout(false)}>
+                Закрыть
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
