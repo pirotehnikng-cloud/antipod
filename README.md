@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v133) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli)
+[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v135) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Возможности релиза `v1.3.3`
+## ✨ Возможности релиза `v1.3.5`
 
 Нажми на нужный раздел ниже, чтобы раскрыть подробное описание и настройки:
 
@@ -107,7 +107,7 @@
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v1.3.3-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v1.3.5-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей MostLogin)* В блоке **MostLogin Local API** укажите адрес `http://127.0.0.1:30898`, вставьте ваш API-токен (например, `Bearer <ваш_токен>`) и нажмите **Загрузить профили**.

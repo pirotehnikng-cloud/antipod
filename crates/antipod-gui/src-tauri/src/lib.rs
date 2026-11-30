@@ -592,11 +592,15 @@ pub fn run() {
                 .menu(&menu)
                 .show_menu_on_left_click(false);
 
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+            let tray_icon = app.default_window_icon().cloned().or_else(|| {
+                tauri::image::Image::from_bytes(include_bytes!("../../../../assets/icon.png")).ok()
+            });
+
+            if let Some(icon) = tray_icon {
+                tray_builder = tray_builder.icon(icon);
             }
 
-            tray_builder
+            let tray = tray_builder
                 .on_menu_event(|app, event| {
                     let id = event.id.as_ref();
                     if let Some(profile_name) = id.strip_prefix(PROFILE_PREFIX) {
@@ -646,6 +650,9 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+
+            let _ = tray.set_visible(true);
+            app.manage(tray);
 
             Ok(())
         })
