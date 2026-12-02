@@ -407,7 +407,7 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
     {
-        let provider = cfg.effective_provider(profile);
+        let provider = cfg.effective_provider(&profile);
         let provider_name = provider.display_name();
         let api_url = cfg.effective_api_url(provider);
         let api_token = cfg.mostlogin_api_token;
