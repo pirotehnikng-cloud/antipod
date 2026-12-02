@@ -73,7 +73,6 @@ jobs:
         working-directory: crates/antipod-gui
         run: |
           npm install
-          npm install @tauri-apps/api@2.12 --no-save
           npx tauri icon ../../assets/icon.png
 
       - name: Run Rust unit tests

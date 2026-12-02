@@ -2,10 +2,6 @@
 
 <img src="assets/banner.svg" alt="AntiPod Banner" width="100%" />
 
-<br />
-
-<img src="assets/icon.png" alt="AntiPod Logo" width="96" />
-
 # AntiPod
 
 **Нативный лаунчер и менеджер профилей на Rust + Tauri v2 для изолированного запуска нескольких аккаунтов Google Antigravity на Windows**
