@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v150) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v150) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
