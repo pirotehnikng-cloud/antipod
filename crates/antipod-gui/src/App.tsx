@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
 type AntidetectProvider =
@@ -47,9 +47,21 @@ interface ProfileStatus {
   default_project: string;
   chrome_profile: string | null;
   browser_path: string | null;
+  antidetect_provider: AntidetectProvider | null;
   mostlogin_profile_id: string | null;
   proxy: string | null;
   proxy_display: string | null;
+}
+
+interface ProxyStatusBadge {
+  ok: boolean;
+  text: string;
+}
+
+interface UpdateCheckInfo {
+  latest: string;
+  url: string;
+  hasUpdate: boolean;
 }
 
 interface ProxyTestResult {
@@ -105,7 +117,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("1.4.0");
+  const [appVersion, setAppVersion] = useState("1.5.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
 
   const [provider, setProvider] = useState<AntidetectProvider>("mostlogin");
   const [mlApiUrl, setMlApiUrl] = useState("http://127.0.0.1:30898");
@@ -113,26 +127,37 @@ export default function App() {
   const [mlProfiles, setMlProfiles] = useState<MostLoginProfileInfo[]>([]);
   const [mlLoading, setMlLoading] = useState(false);
 
+  const [proxyStatuses, setProxyStatuses] = useState<
+    Record<string, ProxyStatusBadge>
+  >({});
+  const [logs, setLogs] = useState<string[]>([]);
+  const [showLogs, setShowLogs] = useState(false);
+
   const [newName, setNewName] = useState("");
   const [newMode, setNewMode] = useState<LaunchMode>("ide");
   const [newColor, setNewColor] = useState("#2b3a55");
   const [newProject, setNewProject] = useState("C:\\Projects");
   const [newChromeProfile, setNewChromeProfile] = useState("Profile 1");
   const [newBrowserPath, setNewBrowserPath] = useState("");
+  const [newProfileProvider, setNewProfileProvider] = useState<
+    "" | AntidetectProvider
+  >("");
   const [newMostLoginId, setNewMostLoginId] = useState("");
   const [newProxy, setNewProxy] = useState("");
 
   async function refresh() {
     try {
-      const [list, auto, intercept, notice] = await Promise.all([
+      const [list, auto, intercept, notice, logList] = await Promise.all([
         invoke<ProfileStatus[]>("list_profiles"),
         invoke<boolean>("get_autostart"),
         invoke<boolean>("get_intercept_oauth"),
         invoke<string | null>("poll_oauth_notice"),
+        invoke<string[]>("get_logs"),
       ]);
       setProfiles(list);
       setAutostart(auto);
       setInterceptOauth(intercept);
+      setLogs(logList);
       if (notice) {
         setStatusMsg(notice);
       }
@@ -306,7 +331,12 @@ export default function App() {
     }
   }
 
-  async function handleTestProxy(rawProxy: string, key: string, label: string) {
+  async function handleTestProxy(
+    rawProxy: string,
+    key: string,
+    label: string,
+    profileName?: string
+  ) {
     const trimmed = rawProxy.trim();
     if (!trimmed) {
       setStatusMsg("Сначала укажи адрес прокси для проверки");
@@ -319,14 +349,117 @@ export default function App() {
         proxy: trimmed,
       });
       const cityPart = res.city ? `, ${res.city}` : "";
-      setStatusMsg(
-        `Прокси (${label}) работает: ${res.ip} · ${res.country} (${res.country_code})${cityPart} · ${res.latency_ms} мс`
-      );
+      const summary = `${res.ip} · ${res.country_code}${cityPart} · ${res.latency_ms} мс`;
+      if (profileName) {
+        setProxyStatuses((prev) => ({
+          ...prev,
+          [profileName]: { ok: true, text: summary },
+        }));
+      }
+      const msg = `Прокси (${label}) работает: ${res.ip} · ${res.country} (${res.country_code})${cityPart} · ${res.latency_ms} мс`;
+      setStatusMsg(msg);
+      void invoke("add_log", { message: msg });
     } catch (err) {
-      setStatusMsg(`Прокси (${label}) не прошёл проверку: ${String(err)}`);
+      if (profileName) {
+        setProxyStatuses((prev) => ({
+          ...prev,
+          [profileName]: { ok: false, text: String(err) },
+        }));
+      }
+      const msg = `Прокси (${label}) не прошёл проверку: ${String(err)}`;
+      setStatusMsg(msg);
+      void invoke("add_log", { message: msg });
     } finally {
       setTestingKey(null);
     }
+  }
+
+  async function handleTestAllProxies() {
+    const withProxy = profiles.filter((p) => p.proxy && p.proxy.trim());
+    if (withProxy.length === 0) {
+      setStatusMsg("Нет профилей с настроенным прокси");
+      return;
+    }
+    for (const p of withProxy) {
+      await handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name);
+    }
+    await refresh();
+  }
+
+  async function handleLaunchAll() {
+    const stopped = profiles.filter((p) => p.pid === null);
+    if (stopped.length === 0) {
+      setStatusMsg("Все профили уже запущены");
+      return;
+    }
+    setBusy(true);
+    let launched = 0;
+    try {
+      for (const p of stopped) {
+        try {
+          await invoke<number>("launch_profile", { name: p.name });
+          launched += 1;
+          await new Promise((r) => setTimeout(r, 600));
+        } catch (err) {
+          void invoke("add_log", {
+            message: `Ошибка пакетного запуска "${p.name}": ${String(err)}`,
+          });
+        }
+      }
+      setStatusMsg(`Пакетный запуск: стартовало профилей ${launched} из ${stopped.length}`);
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleStopAll() {
+    const running = profiles.filter((p) => p.pid !== null);
+    if (running.length === 0) {
+      setStatusMsg("Нет активных профилей");
+      return;
+    }
+    setBusy(true);
+    try {
+      for (const p of running) {
+        await invoke("stop_profile", { name: p.name });
+      }
+      setStatusMsg(`Остановлено профилей: ${running.length}`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка остановки: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearCache(name: string) {
+    setBusy(true);
+    try {
+      const freed = await invoke<number>("clear_profile_cache", { name });
+      const mb = (freed / (1024 * 1024)).toFixed(1);
+      setStatusMsg(`Кэш профиля "${name}" очищен (освобождено ${mb} MB)`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка очистки кэша: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleDuplicateProfile(p: ProfileStatus) {
+    setNewName(`${p.name}-copy`);
+    setNewMode(p.mode);
+    setNewColor(p.titlebar_color);
+    setNewProject(p.default_project);
+    setNewChromeProfile(p.chrome_profile ?? "");
+    setNewBrowserPath(p.browser_path ?? "");
+    setNewProfileProvider(p.antidetect_provider ?? "");
+    setNewMostLoginId(p.mostlogin_profile_id ?? "");
+    setNewProxy(p.proxy ?? "");
+    setStatusMsg(
+      `Копирование "${p.name}" — проверь имя и нажми «Сохранить»`
+    );
   }
 
   function handleEditProfile(p: ProfileStatus) {
@@ -336,11 +469,81 @@ export default function App() {
     setNewProject(p.default_project);
     setNewChromeProfile(p.chrome_profile ?? "");
     setNewBrowserPath(p.browser_path ?? "");
+    setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
     setNewProxy(p.proxy ?? "");
     setStatusMsg(
       `Редактирование профиля "${p.name}" — внеси изменения в форме ниже и нажми «Сохранить»`
     );
+  }
+
+  async function handleExportConfig() {
+    const dest = await save({
+      defaultPath: "profiles.toml",
+      filters: [{ name: "TOML конфигурация", extensions: ["toml"] }],
+    });
+    if (!dest) return;
+    try {
+      await invoke("export_config", { path: dest });
+      setStatusMsg(`Конфигурация сохранена в ${dest}`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка экспорта: ${String(err)}`);
+    }
+  }
+
+  async function handleImportConfig() {
+    const src = await open({
+      directory: false,
+      multiple: false,
+      filters: [{ name: "TOML конфигурация", extensions: ["toml"] }],
+    });
+    if (typeof src !== "string") return;
+    try {
+      await invoke("import_config", { path: src });
+      setStatusMsg(`Конфигурация импортирована из ${src}`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка импорта: ${String(err)}`);
+    }
+  }
+
+  async function handleCheckUpdates() {
+    setCheckingUpdate(true);
+    try {
+      const resp = await fetch(
+        "https://api.github.com/repos/pirotehnikng-cloud/antipod/releases/latest",
+        { headers: { Accept: "application/vnd.github+json" } }
+      );
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as {
+        tag_name?: string;
+        html_url?: string;
+      };
+      const latest = (data.tag_name ?? "").replace(/^v/i, "").trim();
+      const current = appVersion.replace(/^v/i, "").trim();
+      const hasUpdate = Boolean(latest && latest !== current);
+      const url =
+        data.html_url ||
+        "https://github.com/pirotehnikng-cloud/antipod/releases/latest";
+      setUpdateInfo({ latest: latest || current, url, hasUpdate });
+      const msg = hasUpdate
+        ? `Доступно обновление AntiPod v${latest} (текущая v${current})`
+        : `Установлена актуальная версия AntiPod v${current}`;
+      setStatusMsg(msg);
+      void invoke("add_log", { message: msg });
+    } catch (err) {
+      setStatusMsg(`Не удалось проверить обновления: ${String(err)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function handleClearLogs() {
+    await invoke("clear_logs");
+    setLogs([]);
   }
 
   async function handlePickFolder() {
@@ -374,6 +577,7 @@ export default function App() {
           defaultProject: newProject,
           chromeProfile: newChromeProfile.trim() || null,
           browserPath: newBrowserPath.trim() || null,
+          antidetectProvider: newProfileProvider || null,
           mostloginProfileId: newMostLoginId.trim() || null,
           proxy: newProxy.trim() || null,
         },
@@ -381,6 +585,7 @@ export default function App() {
       setStatusMsg(`Профиль "${newName.trim()}" сохранён`);
       setNewName("");
       setNewBrowserPath("");
+      setNewProfileProvider("");
       setNewMostLoginId("");
       setNewProxy("");
       await refresh();
@@ -483,10 +688,48 @@ export default function App() {
 
       {statusMsg && <div className="status">{statusMsg}</div>}
 
+      <div className="toolbar">
+        <button type="button" onClick={handleLaunchAll} disabled={busy}>
+          Запустить все
+        </button>
+        <button type="button" onClick={handleStopAll} disabled={busy}>
+          Остановить все
+        </button>
+        <button
+          type="button"
+          onClick={handleTestAllProxies}
+          disabled={busy || testingKey !== null}
+        >
+          Тест всех прокси
+        </button>
+        <button type="button" onClick={handleExportConfig} disabled={busy}>
+          Экспорт
+        </button>
+        <button type="button" onClick={handleImportConfig} disabled={busy}>
+          Импорт
+        </button>
+        <button
+          type="button"
+          onClick={handleCheckUpdates}
+          disabled={checkingUpdate}
+        >
+          {checkingUpdate ? "Проверка..." : "Обновления"}
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => setShowLogs((prev) => !prev)}
+        >
+          {showLogs ? `Скрыть журнал (${logs.length})` : `Журнал (${logs.length})`}
+        </button>
+      </div>
+
       <section className="grid">
         {profiles.map((p) => {
           const isRunning = p.pid !== null;
           const isTestingThis = testingKey === `card:${p.name}`;
+          const cardMeta = providerMeta(p.antidetect_provider ?? provider);
+          const proxyBadge = proxyStatuses[p.name];
           return (
             <div className="card" key={p.name}>
               <div className="card-head">
@@ -513,17 +756,12 @@ export default function App() {
                   className="card-sub"
                   title={
                     p.mostlogin_profile_id
-                      ? `${providerMeta(provider).label} profileId: ${p.mostlogin_profile_id}`
+                      ? `${cardMeta.label} profileId: ${p.mostlogin_profile_id}`
                       : p.browser_path ??
                         "Автопоиск: Chrome → Edge → Brave → Firefox"
                   }
                 >
-                  Браузер:{" "}
-                  {formatBrowserLabel(
-                    p,
-                    mlProfiles,
-                    providerMeta(provider).label
-                  )}
+                  Браузер: {formatBrowserLabel(p, mlProfiles, cardMeta.label)}
                   {isRunning ? ` · PID ${p.pid}` : ""}
                 </div>
                 {p.proxy_display && (
@@ -532,6 +770,16 @@ export default function App() {
                     title="Локальный мост для Antigravity и Chromium-браузеров"
                   >
                     Прокси: {p.proxy_display}
+                  </div>
+                )}
+                {proxyBadge && (
+                  <div
+                    className={
+                      proxyBadge.ok ? "proxy-badge ok" : "proxy-badge err"
+                    }
+                    title={proxyBadge.text}
+                  >
+                    {proxyBadge.ok ? `✓ ${proxyBadge.text}` : `✕ ${proxyBadge.text}`}
                   </div>
                 )}
               </div>
@@ -568,20 +816,18 @@ export default function App() {
                   disabled={busy}
                   title={
                     p.mostlogin_profile_id
-                      ? `Открыть привязанный профиль через ${providerMeta(provider).label} Local API`
+                      ? `Открыть привязанный профиль через ${cardMeta.label} Local API`
                       : "Открыть выбранный браузер (или Chrome/Edge по умолчанию)"
                   }
                 >
-                  {p.mostlogin_profile_id
-                    ? providerMeta(provider).label
-                    : "Браузер"}
+                  {p.mostlogin_profile_id ? cardMeta.label : "Браузер"}
                 </button>
                 {p.mostlogin_profile_id && (
                   <button
                     className="btn-ghost"
                     onClick={() => handleCloseMostLogin(p.name)}
                     disabled={busy}
-                    title={`Закрыть окно этого профиля в ${providerMeta(provider).label}`}
+                    title={`Закрыть окно этого профиля в ${cardMeta.label}`}
                   >
                     Закр.
                   </button>
@@ -589,7 +835,7 @@ export default function App() {
                 {p.proxy && (
                   <button
                     onClick={() =>
-                      handleTestProxy(p.proxy!, `card:${p.name}`, p.name)
+                      handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name)
                     }
                     disabled={busy || testingKey !== null}
                     title="Проверить подключение, внешний IP и страну прокси"
@@ -597,6 +843,22 @@ export default function App() {
                     {isTestingThis ? "Проверка..." : "Тест прокси"}
                   </button>
                 )}
+                <button
+                  className="btn-ghost"
+                  onClick={() => handleClearCache(p.name)}
+                  disabled={busy}
+                  title="Очистить кэш Chromium/Electron без потери авторизации"
+                >
+                  Кэш
+                </button>
+                <button
+                  className="btn-ghost"
+                  onClick={() => handleDuplicateProfile(p)}
+                  disabled={busy}
+                  title="Создать копию профиля в форме ниже"
+                >
+                  Копия
+                </button>
                 <button
                   className="btn-ghost"
                   onClick={() => handleEditProfile(p)}
@@ -696,11 +958,29 @@ export default function App() {
           />
         </div>
         <div className="form-row">
+          <select
+            value={newProfileProvider}
+            onChange={(e) =>
+              setNewProfileProvider(
+                e.target.value as "" | AntidetectProvider
+              )
+            }
+            title="Антидетект-браузер для этого профиля"
+          >
+            <option value="">
+              Антидетект: По умолчанию ({providerMeta(provider).label})
+            </option>
+            {ANTIDETECT_PROVIDERS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
           <input
             type="text"
             value={newMostLoginId}
             onChange={(e) => setNewMostLoginId(e.target.value)}
-            placeholder={`${providerMeta(provider).label} profileId (опц.) — запускает профиль через Local API`}
+            placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (опц.) — запускает профиль через Local API`}
           />
           {mlProfiles.length > 0 && (
             <select
@@ -784,6 +1064,28 @@ export default function App() {
         </div>
       </form>
 
+      {showLogs && (
+        <section className="log-panel">
+          <div className="log-head">
+            <h2>Журнал событий</h2>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={handleClearLogs}
+            >
+              Очистить
+            </button>
+          </div>
+          <div className="log-list">
+            {logs.length === 0 ? (
+              <div>Событий пока нет.</div>
+            ) : (
+              logs.map((line, idx) => <div key={idx}>{line}</div>)
+            )}
+          </div>
+        </section>
+      )}
+
       {showAbout && (
         <div className="modal-backdrop" onClick={() => setShowAbout(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -816,8 +1118,23 @@ export default function App() {
                 <strong>Репозиторий:</strong>{" "}
                 <code>github.com/pirotehnikng-cloud/antipod</code>
               </div>
+              {updateInfo && (
+                <div>
+                  <strong>Обновления:</strong>{" "}
+                  {updateInfo.hasUpdate
+                    ? `Доступна новая версия v${updateInfo.latest}`
+                    : `Актуальная версия (v${updateInfo.latest})`}
+                </div>
+              )}
             </div>
             <div className="modal-actions">
+              <button
+                type="button"
+                onClick={handleCheckUpdates}
+                disabled={checkingUpdate}
+              >
+                {checkingUpdate ? "Проверка..." : "Проверить обновления"}
+              </button>
               <button
                 type="button"
                 className="btn-primary"

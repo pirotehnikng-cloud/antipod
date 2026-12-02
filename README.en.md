@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v140) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v150) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v1.4.0`)
+## ✨ Release Features (`v1.5.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -109,7 +109,19 @@ Click any section below to expand full details and configuration options:
 
 - **True Portable Mode & Safe Upgrades:** Place an empty `portable.flag` file (or an existing `profiles.toml`) next to `AntiPod.exe` to store all profiles, settings, and `state.json` locally in the application folder without touching `%APPDATA%`. To upgrade to a new release, replace **only `AntiPod.exe`** and keep `portable.flag`, `profiles.toml`, `state.json`, and `AntiPodProfiles/` untouched.
 - **System Tray Integration:** Closing the main window minimizes AntiPod to the Windows system tray (with guaranteed icon initialization and minimized-window restore on click), allowing one-click profile launch/stop with live RAM usage, stopping all instances at once, and toggling Windows startup (`--minimized`).
-- **About (`ⓘ`) & Responsive UI:** Clean dark interface with responsive profile cards and a quick `ⓘ` button in the header displaying live version, license, and GitHub repository link.
+- **About (`ⓘ`) & Update Checker:** Clean dark interface displaying the live build version, license, repository link, and built-in GitHub release update checking.
+
+</details>
+
+<details>
+<summary><b>6. Batch Actions, Cache Cleanup, Export/Import & Event Log</b></summary>
+<br>
+
+- **Per-Profile Antidetect Provider:** Assign a specific antidetect browser per profile (e.g., MostLogin for one profile and AdsPower for another) or inherit the global default.
+- **Batch Toolbar:** **Launch All**, **Stop All**, and **Test All Proxies** buttons with live proxy status badges (IP, country, latency, or error) displayed directly on each card.
+- **Duplicate & Cache Cleanup:** **Copy** pre-fills the form from an existing profile; **Cache** clears heavy Chromium/Electron cache folders (`Cache`, `Code Cache`, `GPUCache`, `logs`) without touching cookies or login sessions.
+- **Export / Import Config:** Back up and restore `profiles.toml` using native file dialogs.
+- **Tray Submenus & Event Log:** Running profiles in the system tray expose **Focus Window** and **Stop** actions, alongside a collapsible **Event Log** panel in the UI.
 
 </details>
 
@@ -117,7 +129,7 @@ Click any section below to expand full details and configuration options:
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v1.4.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v1.5.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* In **Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

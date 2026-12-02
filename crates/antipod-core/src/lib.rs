@@ -23,10 +23,11 @@ pub use antidetect::{
     AntidetectLaunchInfo, AntidetectProfileInfo, AntidetectProvider,
 };
 pub use config::{
-    app_data_dir, config_path, load_config, remove_profile, save_antidetect_settings, save_config,
-    save_intercept_oauth, save_mostlogin_settings, set_mostlogin_cdp_port, upsert_profile,
-    AppConfig, LaunchMode, ProfileConfig,
+    app_data_dir, config_path, export_config_to, import_config_from, load_config, remove_profile,
+    save_antidetect_settings, save_config, save_intercept_oauth, save_mostlogin_settings,
+    set_mostlogin_cdp_port, upsert_profile, AppConfig, LaunchMode, ProfileConfig,
 };
+pub use isolation::clear_profile_cache;
 pub use job::focus_process_window;
 pub use launcher::{
     launch_by_name, launch_by_name_with_proxy, launch_detached, launch_detached_with_proxy,

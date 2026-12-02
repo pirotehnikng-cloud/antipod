@@ -32,6 +32,8 @@ pub struct ProfileConfig {
     pub chrome_profile: Option<String>,
     #[serde(default)]
     pub browser_path: Option<PathBuf>,
+    #[serde(default)]
+    pub antidetect_provider: Option<AntidetectProvider>,
     #[serde(default, alias = "antidetect_profile_id")]
     pub mostlogin_profile_id: Option<String>,
     #[serde(default)]
@@ -82,6 +84,7 @@ impl Default for AppConfig {
                     default_project: PathBuf::from(r"C:\Projects"),
                     chrome_profile: Some("Profile 1".to_string()),
                     browser_path: None,
+                    antidetect_provider: None,
                     mostlogin_profile_id: None,
                     proxy: None,
                 },
@@ -92,6 +95,7 @@ impl Default for AppConfig {
                     default_project: PathBuf::from(r"C:\Projects"),
                     chrome_profile: Some("Profile 2".to_string()),
                     browser_path: None,
+                    antidetect_provider: None,
                     mostlogin_profile_id: None,
                     proxy: None,
                 },
@@ -220,6 +224,39 @@ pub fn upsert_profile(profile: ProfileConfig) -> Result<AppConfig, CoreError> {
 pub fn remove_profile(name: &str) -> Result<AppConfig, CoreError> {
     let mut cfg = load_config()?;
     cfg.profiles.retain(|p| p.name != name);
+    save_config(&cfg)?;
+    Ok(cfg)
+}
+
+impl AppConfig {
+    pub fn effective_provider(&self, profile: &ProfileConfig) -> AntidetectProvider {
+        profile.antidetect_provider.unwrap_or(self.antidetect_provider)
+    }
+
+    pub fn effective_api_url(&self, provider: AntidetectProvider) -> String {
+        if provider == self.antidetect_provider && !self.mostlogin_api_url.trim().is_empty() {
+            self.mostlogin_api_url.clone()
+        } else {
+            provider.default_api_url().to_string()
+        }
+    }
+}
+
+pub fn export_config_to(dest: &Path) -> Result<(), CoreError> {
+    let cfg = load_config()?;
+    let serialized = toml::to_string_pretty(&cfg)
+        .map_err(|e| CoreError::Config(format!("Ошибка сериализации TOML: {e}")))?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(dest, serialized)?;
+    Ok(())
+}
+
+pub fn import_config_from(src: &Path) -> Result<AppConfig, CoreError> {
+    let raw = fs::read_to_string(src)?;
+    let cfg: AppConfig =
+        toml::from_str(&raw).map_err(|e| CoreError::Config(format!("Ошибка разбора TOML: {e}")))?;
     save_config(&cfg)?;
     Ok(cfg)
 }

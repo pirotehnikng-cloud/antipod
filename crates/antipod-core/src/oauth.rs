@@ -148,7 +148,8 @@ pub fn handle_intercepted_url(url: &str) -> Result<String, CoreError> {
                     .copied()
                     .is_some_and(|port| open_url_via_cdp(port, url).is_ok());
 
-                let provider = cfg.antidetect_provider;
+                let provider = cfg.effective_provider(p);
+                let api_url = cfg.effective_api_url(provider);
                 let provider_name = provider.display_name();
                 if opened_via_cdp {
                     format!(
@@ -158,7 +159,7 @@ pub fn handle_intercepted_url(url: &str) -> Result<String, CoreError> {
                 } else {
                     match open_antidetect_profile(
                         provider,
-                        Some(&cfg.mostlogin_api_url),
+                        Some(&api_url),
                         cfg.mostlogin_api_token.as_deref(),
                         ml_id,
                         Some(url),

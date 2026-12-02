@@ -13,6 +13,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 const TRAY_ID: &str = "antipod-tray";
 const PROFILE_PREFIX: &str = "profile:";
+const FOCUS_PREFIX: &str = "focus:";
 const RELEASES_URL: &str = "https://github.com/pirotehnikng-cloud/antipod/releases";
 
 struct ActiveBridge {
@@ -24,6 +25,25 @@ struct ActiveBridge {
 struct AppState {
     running: Mutex<HashMap<String, antipod_core::RunningInstance>>,
     bridges: Mutex<HashMap<String, ActiveBridge>>,
+    logs: Mutex<Vec<String>>,
+}
+
+fn append_log(state: &AppState, msg: impl Into<String>) {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() % 86_400)
+        .unwrap_or(0);
+    let h = secs / 3_600;
+    let m = (secs % 3_600) / 60;
+    let s = secs % 60;
+    let entry = format!("[{h:02}:{m:02}:{s:02}] {}", msg.into());
+    if let Ok(mut logs) = state.logs.lock() {
+        logs.push(entry);
+        if logs.len() > 120 {
+            let drain_count = logs.len() - 120;
+            logs.drain(..drain_count);
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -37,6 +57,7 @@ struct ProfileStatus {
     default_project: String,
     chrome_profile: Option<String>,
     browser_path: Option<String>,
+    antidetect_provider: Option<antipod_core::AntidetectProvider>,
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
     proxy_display: Option<String>,
@@ -58,6 +79,7 @@ struct SaveProfileInput {
     default_project: String,
     chrome_profile: Option<String>,
     browser_path: Option<String>,
+    antidetect_provider: Option<antipod_core::AntidetectProvider>,
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
 }
@@ -154,18 +176,35 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         profiles_submenu.append(&empty)?;
     } else {
         for p in profiles {
-            let label = match live_map.get(&p.name) {
-                Some((_, ram_mb, _)) => format!("● {} ({ram_mb} MB) — остановить", p.name),
-                None => format!("○ {} — запустить", p.name),
-            };
-            let item = MenuItem::with_id(
-                app,
-                format!("{PROFILE_PREFIX}{}", p.name),
-                label,
-                true,
-                None::<&str>,
-            )?;
-            profiles_submenu.append(&item)?;
+            if let Some((_, ram_mb, _)) = live_map.get(&p.name) {
+                let sub = Submenu::new(app, format!("● {} ({ram_mb} MB)", p.name), true)?;
+                let focus_item = MenuItem::with_id(
+                    app,
+                    format!("{FOCUS_PREFIX}{}", p.name),
+                    "Переключиться к окну",
+                    true,
+                    None::<&str>,
+                )?;
+                let stop_item = MenuItem::with_id(
+                    app,
+                    format!("{PROFILE_PREFIX}{}", p.name),
+                    "Остановить",
+                    true,
+                    None::<&str>,
+                )?;
+                sub.append(&focus_item)?;
+                sub.append(&stop_item)?;
+                profiles_submenu.append(&sub)?;
+            } else {
+                let item = MenuItem::with_id(
+                    app,
+                    format!("{PROFILE_PREFIX}{}", p.name),
+                    format!("○ {} — запустить", p.name),
+                    true,
+                    None::<&str>,
+                )?;
+                profiles_submenu.append(&item)?;
+            }
         }
     }
 
@@ -288,6 +327,7 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
                 default_project: p.default_project.to_string_lossy().to_string(),
                 chrome_profile: p.chrome_profile,
                 browser_path: p.browser_path.map(|bp| bp.to_string_lossy().to_string()),
+                antidetect_provider: p.antidetect_provider,
                 mostlogin_profile_id: p.mostlogin_profile_id,
                 proxy: p.proxy,
                 proxy_display,
@@ -313,8 +353,9 @@ fn launch_profile(name: String, app: AppHandle, state: State<'_, AppState>) -> R
         .running
         .lock()
         .map_err(|e| e.to_string())?
-        .insert(name, instance);
+        .insert(name.clone(), instance);
 
+    append_log(&state, format!("Запущен профиль \"{name}\" (PID {pid})"));
     refresh_tray(&app);
     Ok(pid)
 }
@@ -327,6 +368,7 @@ fn stop_profile(name: String, app: AppHandle, state: State<'_, AppState>) -> Res
     if let Ok(mut bridges) = state.bridges.lock() {
         bridges.remove(&name);
     }
+    append_log(&state, format!("Остановлен профиль \"{name}\""));
     refresh_tray(&app);
     Ok(())
 }
@@ -365,9 +407,9 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
     {
-        let provider = cfg.antidetect_provider;
+        let provider = cfg.effective_provider(profile);
         let provider_name = provider.display_name();
-        let api_url = cfg.mostlogin_api_url;
+        let api_url = cfg.effective_api_url(provider);
         let api_token = cfg.mostlogin_api_token;
         let info = tauri::async_runtime::spawn_blocking(move || {
             antipod_core::open_antidetect_profile(
@@ -405,19 +447,22 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
 #[tauri::command]
 async fn close_mostlogin_window(name: String) -> Result<(), String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
-    let provider = cfg.antidetect_provider;
-    let provider_name = provider.display_name();
-    let ml_id = cfg
+    let profile = cfg
         .profiles
         .iter()
         .find(|p| p.name == name)
-        .and_then(|p| p.mostlogin_profile_id.as_deref())
+        .ok_or_else(|| format!("Профиль '{name}' не найден"))?;
+    let provider = cfg.effective_provider(profile);
+    let provider_name = provider.display_name();
+    let ml_id = profile
+        .mostlogin_profile_id
+        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
         .ok_or_else(|| format!("У профиля '{name}' не указан profileId ({provider_name})"))?;
 
-    let api_url = cfg.mostlogin_api_url;
+    let api_url = cfg.effective_api_url(provider);
     let api_token = cfg.mostlogin_api_token;
     tauri::async_runtime::spawn_blocking(move || {
         antipod_core::close_antidetect_profile(provider, Some(&api_url), api_token.as_deref(), &ml_id)
@@ -502,8 +547,71 @@ fn set_intercept_oauth(enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn poll_oauth_notice() -> Option<String> {
-    antipod_core::take_last_oauth_notice()
+fn poll_oauth_notice(state: State<'_, AppState>) -> Option<String> {
+    let notice = antipod_core::take_last_oauth_notice();
+    if let Some(ref msg) = notice {
+        append_log(&state, msg.clone());
+    }
+    notice
+}
+
+#[tauri::command]
+fn clear_profile_cache(name: String, state: State<'_, AppState>) -> Result<u64, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let freed = antipod_core::clear_profile_cache(&cfg.profiles_root, &name)
+        .map_err(|e| e.to_string())?;
+    let mb = freed as f64 / (1024.0 * 1024.0);
+    append_log(
+        &state,
+        format!("Очищен кэш профиля \"{name}\" (освобождено {mb:.1} MB)"),
+    );
+    Ok(freed)
+}
+
+#[tauri::command]
+fn export_config(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    antipod_core::export_config_to(PathBuf::from(&path).as_path()).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Конфигурация экспортирована в {path}"));
+    Ok(())
+}
+
+#[tauri::command]
+fn import_config(path: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let cfg = antipod_core::import_config_from(PathBuf::from(&path).as_path())
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!(
+            "Импортирована конфигурация ({} профилей) из {path}",
+            cfg.profiles.len()
+        ),
+    );
+    refresh_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_logs(state: State<'_, AppState>) -> Vec<String> {
+    state
+        .logs
+        .lock()
+        .map(|l| l.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn clear_logs(state: State<'_, AppState>) {
+    if let Ok(mut logs) = state.logs.lock() {
+        logs.clear();
+    }
+}
+
+#[tauri::command]
+fn add_log(message: String, state: State<'_, AppState>) {
+    let trimmed = message.trim();
+    if !trimmed.is_empty() {
+        append_log(&state, trimmed.to_string());
+    }
 }
 
 #[tauri::command]
@@ -556,6 +664,7 @@ fn save_profile(
         default_project: PathBuf::from(input.default_project),
         chrome_profile: input.chrome_profile,
         browser_path: normalized_browser,
+        antidetect_provider: input.antidetect_provider,
         mostlogin_profile_id: normalized_ml_id,
         proxy: normalized_proxy.clone(),
     })
@@ -649,6 +758,16 @@ pub fn run() {
             let tray = tray_builder
                 .on_menu_event(|app, event| {
                     let id = event.id.as_ref();
+                    if let Some(profile_name) = id.strip_prefix(FOCUS_PREFIX) {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            if let Ok(map) = state.running.lock() {
+                                if let Some(inst) = map.get(profile_name) {
+                                    let _ = antipod_core::focus_process_window(inst.pid());
+                                }
+                            }
+                        }
+                        return;
+                    }
                     if let Some(profile_name) = id.strip_prefix(PROFILE_PREFIX) {
                         toggle_profile_from_tray(app, profile_name);
                         return;
@@ -725,6 +844,12 @@ pub fn run() {
             get_intercept_oauth,
             set_intercept_oauth,
             poll_oauth_notice,
+            clear_profile_cache,
+            export_config,
+            import_config,
+            get_logs,
+            clear_logs,
+            add_log,
             test_proxy_connection,
             save_profile,
             delete_profile,
