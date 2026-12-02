@@ -44,6 +44,7 @@ struct ProfileStatus {
 
 #[derive(Serialize)]
 struct MostLoginSettings {
+    provider: antipod_core::AntidetectProvider,
     api_url: String,
     api_token: Option<String>,
 }
@@ -331,6 +332,23 @@ fn stop_profile(name: String, app: AppHandle, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
+fn focus_profile(name: String, state: State<'_, AppState>) -> Result<(), String> {
+    let pid = state
+        .running
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&name)
+        .map(|inst| inst.pid())
+        .ok_or_else(|| format!("Профиль '{name}' не запущен"))?;
+
+    if antipod_core::focus_process_window(pid) {
+        Ok(())
+    } else {
+        Err(format!("Не удалось найти активное окно для профиля '{name}'"))
+    }
+}
+
+#[tauri::command]
 async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u32, String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
     let profile = cfg
@@ -347,10 +365,13 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
     {
+        let provider = cfg.antidetect_provider;
+        let provider_name = provider.display_name();
         let api_url = cfg.mostlogin_api_url;
         let api_token = cfg.mostlogin_api_token;
         let info = tauri::async_runtime::spawn_blocking(move || {
-            antipod_core::open_mostlogin_profile(
+            antipod_core::open_antidetect_profile(
+                provider,
                 Some(&api_url),
                 api_token.as_deref(),
                 &ml_id,
@@ -358,7 +379,7 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
             )
         })
         .await
-        .map_err(|e| format!("Ошибка потока MostLogin API: {e}"))?
+        .map_err(|e| format!("Ошибка потока {provider_name} API: {e}"))?
         .map_err(|e| e.to_string())?;
 
         if info.port.is_some() {
@@ -384,6 +405,8 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
 #[tauri::command]
 async fn close_mostlogin_window(name: String) -> Result<(), String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let provider = cfg.antidetect_provider;
+    let provider_name = provider.display_name();
     let ml_id = cfg
         .profiles
         .iter()
@@ -392,15 +415,15 @@ async fn close_mostlogin_window(name: String) -> Result<(), String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
-        .ok_or_else(|| format!("У профиля '{name}' не указан MostLogin profileId"))?;
+        .ok_or_else(|| format!("У профиля '{name}' не указан profileId ({provider_name})"))?;
 
     let api_url = cfg.mostlogin_api_url;
     let api_token = cfg.mostlogin_api_token;
     tauri::async_runtime::spawn_blocking(move || {
-        antipod_core::close_mostlogin_profile(Some(&api_url), api_token.as_deref(), &ml_id)
+        antipod_core::close_antidetect_profile(provider, Some(&api_url), api_token.as_deref(), &ml_id)
     })
     .await
-    .map_err(|e| format!("Ошибка потока MostLogin API: {e}"))?
+    .map_err(|e| format!("Ошибка потока {provider_name} API: {e}"))?
     .map_err(|e| e.to_string())?;
 
     antipod_core::set_mostlogin_cdp_port(&name, None);
@@ -411,9 +434,21 @@ async fn close_mostlogin_window(name: String) -> Result<(), String> {
 fn get_mostlogin_settings() -> Result<MostLoginSettings, String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
     Ok(MostLoginSettings {
+        provider: cfg.antidetect_provider,
         api_url: cfg.mostlogin_api_url,
         api_token: cfg.mostlogin_api_token,
     })
+}
+
+#[tauri::command]
+fn save_antidetect_config(
+    provider: antipod_core::AntidetectProvider,
+    api_url: String,
+    api_token: Option<String>,
+) -> Result<(), String> {
+    antipod_core::save_antidetect_settings(provider, api_url, api_token)
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -423,24 +458,35 @@ fn save_mostlogin_config(api_url: String, api_token: Option<String>) -> Result<(
 }
 
 #[tauri::command]
-async fn fetch_mostlogin_profiles(
+async fn fetch_antidetect_profiles(
+    provider: antipod_core::AntidetectProvider,
     api_url: String,
     api_token: Option<String>,
-) -> Result<Vec<antipod_core::MostLoginProfileInfo>, String> {
+) -> Result<Vec<antipod_core::AntidetectProfileInfo>, String> {
     let url = api_url.trim().to_string();
     let token = api_token
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let label = provider.display_name();
     tauri::async_runtime::spawn_blocking(move || {
-        antipod_core::list_mostlogin_profiles(
+        antipod_core::list_antidetect_profiles(
+            provider,
             (!url.is_empty()).then_some(url.as_str()),
             token.as_deref(),
         )
     })
     .await
-    .map_err(|e| format!("Ошибка потока MostLogin API: {e}"))?
+    .map_err(|e| format!("Ошибка потока {label} API: {e}"))?
     .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn fetch_mostlogin_profiles(
+    api_url: String,
+    api_token: Option<String>,
+) -> Result<Vec<antipod_core::MostLoginProfileInfo>, String> {
+    fetch_antidetect_profiles(antipod_core::AntidetectProvider::MostLogin, api_url, api_token).await
 }
 
 #[tauri::command]
@@ -610,6 +656,7 @@ pub fn run() {
                     match id {
                         "show" => {
                             if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.unminimize();
                                 let _ = win.show();
                                 let _ = win.set_focus();
                             }
@@ -644,6 +691,7 @@ pub fn run() {
                     {
                         let app = tray.app_handle();
                         if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.unminimize();
                             let _ = win.show();
                             let _ = win.set_focus();
                         }
@@ -666,10 +714,13 @@ pub fn run() {
             list_profiles,
             launch_profile,
             stop_profile,
+            focus_profile,
             open_chrome_oauth,
             close_mostlogin_window,
             get_mostlogin_settings,
+            save_antidetect_config,
             save_mostlogin_config,
+            fetch_antidetect_profiles,
             fetch_mostlogin_profiles,
             get_intercept_oauth,
             set_intercept_oauth,

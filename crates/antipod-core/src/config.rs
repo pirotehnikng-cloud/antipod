@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
 
-use crate::mostlogin::DEFAULT_MOSTLOGIN_API_URL;
+use crate::antidetect::{AntidetectProvider, DEFAULT_MOSTLOGIN_API_URL};
 use crate::CoreError;
 
 const PORTABLE_FLAG_FILE: &str = "portable.flag";
@@ -32,7 +32,7 @@ pub struct ProfileConfig {
     pub chrome_profile: Option<String>,
     #[serde(default)]
     pub browser_path: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, alias = "antidetect_profile_id")]
     pub mostlogin_profile_id: Option<String>,
     #[serde(default)]
     pub proxy: Option<String>,
@@ -52,6 +52,8 @@ pub struct AppConfig {
     pub auto_git_worktree: bool,
     #[serde(default = "default_true")]
     pub intercept_oauth: bool,
+    #[serde(default)]
+    pub antidetect_provider: AntidetectProvider,
     #[serde(default = "default_mostlogin_api_url")]
     pub mostlogin_api_url: String,
     #[serde(default)]
@@ -69,6 +71,7 @@ impl Default for AppConfig {
             share_dev_toolchains: true,
             auto_git_worktree: true,
             intercept_oauth: true,
+            antidetect_provider: AntidetectProvider::MostLogin,
             mostlogin_api_url: default_mostlogin_api_url(),
             mostlogin_api_token: None,
             profiles: vec![
@@ -168,14 +171,16 @@ pub fn save_config(cfg: &AppConfig) -> Result<PathBuf, CoreError> {
     Ok(path)
 }
 
-pub fn save_mostlogin_settings(
+pub fn save_antidetect_settings(
+    provider: AntidetectProvider,
     api_url: String,
     api_token: Option<String>,
 ) -> Result<AppConfig, CoreError> {
     let mut cfg = load_config()?;
     let trimmed_url = api_url.trim();
+    cfg.antidetect_provider = provider;
     cfg.mostlogin_api_url = if trimmed_url.is_empty() {
-        default_mostlogin_api_url()
+        provider.default_api_url().to_string()
     } else {
         trimmed_url.to_string()
     };
@@ -184,6 +189,14 @@ pub fn save_mostlogin_settings(
         .filter(|s| !s.is_empty());
     save_config(&cfg)?;
     Ok(cfg)
+}
+
+pub fn save_mostlogin_settings(
+    api_url: String,
+    api_token: Option<String>,
+) -> Result<AppConfig, CoreError> {
+    let cfg = load_config()?;
+    save_antidetect_settings(cfg.antidetect_provider, api_url, api_token)
 }
 
 pub fn save_intercept_oauth(enabled: bool) -> Result<AppConfig, CoreError> {

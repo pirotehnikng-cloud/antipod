@@ -4,9 +4,9 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use crate::antidetect::{open_antidetect_profile, open_url_via_cdp};
 use crate::browser::open_browser_for_profile;
 use crate::config::{app_data_dir, load_config, load_state, set_mostlogin_cdp_port};
-use crate::mostlogin::{open_mostlogin_profile, open_url_via_cdp};
 use crate::CoreError;
 
 const LAST_OAUTH_FILE: &str = "last_oauth.txt";
@@ -148,13 +148,16 @@ pub fn handle_intercepted_url(url: &str) -> Result<String, CoreError> {
                     .copied()
                     .is_some_and(|port| open_url_via_cdp(port, url).is_ok());
 
+                let provider = cfg.antidetect_provider;
+                let provider_name = provider.display_name();
                 if opened_via_cdp {
                     format!(
-                        "OAuth-ссылка для \"{}\" {clip_prefix} и открыта в активном окне MostLogin",
+                        "OAuth-ссылка для \"{}\" {clip_prefix} и открыта в активном окне {provider_name}",
                         p.name
                     )
                 } else {
-                    match open_mostlogin_profile(
+                    match open_antidetect_profile(
+                        provider,
                         Some(&cfg.mostlogin_api_url),
                         cfg.mostlogin_api_token.as_deref(),
                         ml_id,
@@ -165,12 +168,12 @@ pub fn handle_intercepted_url(url: &str) -> Result<String, CoreError> {
                                 set_mostlogin_cdp_port(&p.name, info.port);
                             }
                             format!(
-                                "OAuth-ссылка для \"{}\" {clip_prefix} и открыта в MostLogin",
+                                "OAuth-ссылка для \"{}\" {clip_prefix} и открыта в {provider_name}",
                                 p.name
                             )
                         }
                         Err(e) => format!(
-                            "OAuth-ссылка для \"{}\" {clip_prefix}, но MostLogin API не ответил ({e}) — вставь вручную через Ctrl+V",
+                            "OAuth-ссылка для \"{}\" {clip_prefix}, но {provider_name} API не ответил ({e}) — вставь вручную через Ctrl+V",
                             p.name
                         ),
                     }

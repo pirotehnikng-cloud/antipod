@@ -1,3 +1,4 @@
+pub mod antidetect;
 pub mod browser;
 pub mod config;
 pub mod discovery;
@@ -17,11 +18,16 @@ pub use browser::{
     open_browser_for_profile, open_chrome_profile, open_chrome_profile_with_proxy,
     resolve_browser_exe, resolve_chrome_exe,
 };
-pub use config::{
-    app_data_dir, config_path, load_config, remove_profile, save_config, save_intercept_oauth,
-    save_mostlogin_settings, set_mostlogin_cdp_port, upsert_profile, AppConfig, LaunchMode,
-    ProfileConfig,
+pub use antidetect::{
+    close_antidetect_profile, list_antidetect_profiles, open_antidetect_profile,
+    AntidetectLaunchInfo, AntidetectProfileInfo, AntidetectProvider,
 };
+pub use config::{
+    app_data_dir, config_path, load_config, remove_profile, save_antidetect_settings, save_config,
+    save_intercept_oauth, save_mostlogin_settings, set_mostlogin_cdp_port, upsert_profile,
+    AppConfig, LaunchMode, ProfileConfig,
+};
+pub use job::focus_process_window;
 pub use launcher::{
     launch_by_name, launch_by_name_with_proxy, launch_detached, launch_detached_with_proxy,
     stop_detached_by_name, unregister_runtime_state, RunningInstance,

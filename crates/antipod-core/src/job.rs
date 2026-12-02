@@ -2,18 +2,24 @@ use crate::CoreError;
 
 #[cfg(windows)]
 mod imp {
+    use std::collections::HashSet;
     use std::ffi::c_void;
     use std::process::Command;
 
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Foundation::{BOOL, CloseHandle, HANDLE, HWND, LPARAM};
     use windows::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
 
+    use crate::metrics::collect_process_tree_pids;
     use crate::CoreError;
 
     pub struct JobObject {
@@ -89,6 +95,52 @@ mod imp {
         }
         Ok(())
     }
+
+    struct FocusSearch<'a> {
+        pids: &'a HashSet<u32>,
+        focused: bool,
+    }
+
+    unsafe extern "system" fn focus_enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let state = &mut *(lparam.0 as *mut FocusSearch<'_>);
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut win_pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut win_pid));
+        if !state.pids.contains(&win_pid) {
+            return BOOL(1);
+        }
+        if GetWindowTextLengthW(hwnd) <= 0 {
+            return BOOL(1);
+        }
+
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        state.focused = true;
+        BOOL(0)
+    }
+
+    pub fn focus_process_window(root_pid: u32) -> bool {
+        let pids = collect_process_tree_pids(root_pid);
+        if pids.is_empty() {
+            return false;
+        }
+        let mut search = FocusSearch {
+            pids: &pids,
+            focused: false,
+        };
+        unsafe {
+            let _ = EnumWindows(
+                Some(focus_enum_cb),
+                LPARAM((&mut search as *mut FocusSearch<'_>) as isize),
+            );
+        }
+        search.focused
+    }
 }
 
 #[cfg(not(windows))]
@@ -116,9 +168,13 @@ mod imp {
             "Поддерживается только на Windows".to_string(),
         ))
     }
+
+    pub fn focus_process_window(_root_pid: u32) -> bool {
+        false
+    }
 }
 
-pub use imp::{kill_process_tree, JobObject};
+pub use imp::{focus_process_window, kill_process_tree, JobObject};
 
 pub fn make_managed_job(pid: u32) -> Result<JobObject, CoreError> {
     let job = JobObject::new_kill_on_close()?;

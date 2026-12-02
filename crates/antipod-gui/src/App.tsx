@@ -1,8 +1,41 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
+type AntidetectProvider =
+  | "mostlogin"
+  | "adspower"
+  | "dolphin"
+  | "octo"
+  | "gologin"
+  | "bitbrowser"
+  | "undetectable"
+  | "linkensphere"
+  | "multilogin";
+
+const ANTIDETECT_PROVIDERS: {
+  id: AntidetectProvider;
+  label: string;
+  defaultUrl: string;
+}[] = [
+  { id: "mostlogin", label: "MostLogin", defaultUrl: "http://127.0.0.1:30898" },
+  { id: "adspower", label: "AdsPower", defaultUrl: "http://127.0.0.1:50325" },
+  { id: "dolphin", label: "Dolphin{anty}", defaultUrl: "http://127.0.0.1:3001" },
+  { id: "octo", label: "Octo Browser", defaultUrl: "http://127.0.0.1:58888" },
+  { id: "gologin", label: "GoLogin", defaultUrl: "http://127.0.0.1:36912" },
+  { id: "bitbrowser", label: "BitBrowser", defaultUrl: "http://127.0.0.1:54345" },
+  { id: "undetectable", label: "Undetectable", defaultUrl: "http://127.0.0.1:25325" },
+  { id: "linkensphere", label: "Linken Sphere", defaultUrl: "http://127.0.0.1:40080" },
+  { id: "multilogin", label: "Multilogin", defaultUrl: "http://127.0.0.1:35000" },
+];
+
+function providerMeta(id: AntidetectProvider) {
+  return (
+    ANTIDETECT_PROVIDERS.find((p) => p.id === id) ?? ANTIDETECT_PROVIDERS[0]
+  );
+}
 
 interface ProfileStatus {
   name: string;
@@ -28,6 +61,7 @@ interface ProxyTestResult {
 }
 
 interface MostLoginSettings {
+  provider: AntidetectProvider;
   api_url: string;
   api_token: string | null;
 }
@@ -39,18 +73,19 @@ interface MostLoginProfileInfo {
 
 function formatBrowserLabel(
   p: ProfileStatus,
-  mlProfiles: MostLoginProfileInfo[]
+  mlProfiles: MostLoginProfileInfo[],
+  providerLabel: string
 ): string {
   if (p.mostlogin_profile_id) {
     const matched = mlProfiles.find((m) => m.id === p.mostlogin_profile_id);
     if (matched) {
-      return `MostLogin: ${matched.name}`;
+      return `${providerLabel}: ${matched.name}`;
     }
     const shortId =
       p.mostlogin_profile_id.length > 12
         ? `${p.mostlogin_profile_id.slice(0, 12)}...`
         : p.mostlogin_profile_id;
-    return `MostLogin (${shortId})`;
+    return `${providerLabel} (${shortId})`;
   }
   if (p.browser_path) {
     const exeName = p.browser_path.split(/[/\\]/).pop();
@@ -70,7 +105,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
+  const [appVersion, setAppVersion] = useState("1.4.0");
 
+  const [provider, setProvider] = useState<AntidetectProvider>("mostlogin");
   const [mlApiUrl, setMlApiUrl] = useState("http://127.0.0.1:30898");
   const [mlApiToken, setMlApiToken] = useState("");
   const [mlProfiles, setMlProfiles] = useState<MostLoginProfileInfo[]>([]);
@@ -111,17 +148,23 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    void getVersion()
+      .then((v) => setAppVersion(v))
+      .catch(() => {});
     void (async () => {
       try {
         const settings = await invoke<MostLoginSettings>(
           "get_mostlogin_settings"
         );
-        setMlApiUrl(settings.api_url || "http://127.0.0.1:30898");
+        const activeProvider = settings.provider || "mostlogin";
+        setProvider(activeProvider);
+        setMlApiUrl(settings.api_url || providerMeta(activeProvider).defaultUrl);
         setMlApiToken(settings.api_token ?? "");
-        if (settings.api_token) {
+        if (settings.api_token || activeProvider !== "mostlogin") {
           const loaded = await invoke<MostLoginProfileInfo[]>(
-            "fetch_mostlogin_profiles",
+            "fetch_antidetect_profiles",
             {
+              provider: activeProvider,
               apiUrl: settings.api_url,
               apiToken: settings.api_token,
             }
@@ -129,7 +172,7 @@ export default function App() {
           setMlProfiles(loaded);
         }
       } catch {
-        // MostLogin может быть не запущен при старте AntiPod
+        // Клиент антидетект-браузера может быть не запущен при старте AntiPod
       }
     })();
   }, []);
@@ -163,13 +206,23 @@ export default function App() {
     }
   }
 
+  async function handleFocus(name: string) {
+    try {
+      await invoke("focus_profile", { name });
+      setStatusMsg(`Переключено на окно профиля "${name}"`);
+    } catch (err) {
+      setStatusMsg(`Не удалось сфокусировать "${name}": ${String(err)}`);
+    }
+  }
+
   async function handleOpenBrowser(p: ProfileStatus) {
     setBusy(true);
+    const label = providerMeta(provider).label;
     try {
       const pid = await invoke<number>("open_chrome_oauth", { name: p.name });
       if (p.mostlogin_profile_id) {
         const pidPart = pid > 0 ? ` (PID ${pid})` : "";
-        setStatusMsg(`Открыт профиль MostLogin для "${p.name}"${pidPart}`);
+        setStatusMsg(`Открыт профиль ${label} для "${p.name}"${pidPart}`);
       } else {
         setStatusMsg(`Открыт браузер для профиля "${p.name}"`);
       }
@@ -182,26 +235,39 @@ export default function App() {
 
   async function handleCloseMostLogin(name: string) {
     setBusy(true);
+    const label = providerMeta(provider).label;
     try {
       await invoke("close_mostlogin_window", { name });
-      setStatusMsg(`Окно MostLogin для "${name}" закрыто`);
+      setStatusMsg(`Окно ${label} для "${name}" закрыто`);
     } catch (err) {
-      setStatusMsg(`Не удалось закрыть окно MostLogin: ${String(err)}`);
+      setStatusMsg(`Не удалось закрыть окно ${label}: ${String(err)}`);
     } finally {
       setBusy(false);
     }
   }
 
+  function handleProviderChange(next: AntidetectProvider) {
+    const prevDefault = providerMeta(provider).defaultUrl;
+    const nextDefault = providerMeta(next).defaultUrl;
+    setProvider(next);
+    if (!mlApiUrl.trim() || mlApiUrl.trim() === prevDefault) {
+      setMlApiUrl(nextDefault);
+    }
+    setMlProfiles([]);
+  }
+
   async function handleSaveMostLogin() {
     setMlLoading(true);
+    const label = providerMeta(provider).label;
     try {
-      await invoke("save_mostlogin_config", {
+      await invoke("save_antidetect_config", {
+        provider,
         apiUrl: mlApiUrl.trim(),
         apiToken: mlApiToken.trim() || null,
       });
-      setStatusMsg("Настройки MostLogin Local API сохранены");
+      setStatusMsg(`Настройки ${label} Local API сохранены`);
     } catch (err) {
-      setStatusMsg(`Ошибка сохранения MostLogin API: ${String(err)}`);
+      setStatusMsg(`Ошибка сохранения ${label} API: ${String(err)}`);
     } finally {
       setMlLoading(false);
     }
@@ -209,17 +275,20 @@ export default function App() {
 
   async function handleLoadMostLoginProfiles() {
     setMlLoading(true);
-    setStatusMsg("Загружаем список профилей из MostLogin...");
+    const meta = providerMeta(provider);
+    setStatusMsg(`Загружаем список профилей из ${meta.label}...`);
     try {
-      const cleanUrl = mlApiUrl.trim() || "http://127.0.0.1:30898";
+      const cleanUrl = mlApiUrl.trim() || meta.defaultUrl;
       const cleanToken = mlApiToken.trim() || null;
-      await invoke("save_mostlogin_config", {
+      await invoke("save_antidetect_config", {
+        provider,
         apiUrl: cleanUrl,
         apiToken: cleanToken,
       });
       const list = await invoke<MostLoginProfileInfo[]>(
-        "fetch_mostlogin_profiles",
+        "fetch_antidetect_profiles",
         {
+          provider,
           apiUrl: cleanUrl,
           apiToken: cleanToken,
         }
@@ -227,11 +296,11 @@ export default function App() {
       setMlProfiles(list);
       setStatusMsg(
         list.length > 0
-          ? `Загружено профилей MostLogin: ${list.length}. Выбери нужный в списке ниже.`
-          : "MostLogin ответил успешно, но список профилей пуст."
+          ? `Загружено профилей ${meta.label}: ${list.length}. Выбери нужный в списке ниже.`
+          : `${meta.label} ответил успешно, но список профилей пуст.`
       );
     } catch (err) {
-      setStatusMsg(`Ошибка MostLogin API: ${String(err)}`);
+      setStatusMsg(`Ошибка ${meta.label} API: ${String(err)}`);
     } finally {
       setMlLoading(false);
     }
@@ -444,12 +513,17 @@ export default function App() {
                   className="card-sub"
                   title={
                     p.mostlogin_profile_id
-                      ? `MostLogin profileId: ${p.mostlogin_profile_id}`
+                      ? `${providerMeta(provider).label} profileId: ${p.mostlogin_profile_id}`
                       : p.browser_path ??
                         "Автопоиск: Chrome → Edge → Brave → Firefox"
                   }
                 >
-                  Браузер: {formatBrowserLabel(p, mlProfiles)}
+                  Браузер:{" "}
+                  {formatBrowserLabel(
+                    p,
+                    mlProfiles,
+                    providerMeta(provider).label
+                  )}
                   {isRunning ? ` · PID ${p.pid}` : ""}
                 </div>
                 {p.proxy_display && (
@@ -464,13 +538,22 @@ export default function App() {
 
               <div className="card-actions">
                 {isRunning ? (
-                  <button
-                    className="btn-danger"
-                    onClick={() => handleStop(p.name)}
-                    disabled={busy}
-                  >
-                    Стоп
-                  </button>
+                  <>
+                    <button
+                      className="btn-danger"
+                      onClick={() => handleStop(p.name)}
+                      disabled={busy}
+                    >
+                      Стоп
+                    </button>
+                    <button
+                      onClick={() => handleFocus(p.name)}
+                      disabled={busy}
+                      title="Переключиться к открытому окну этого профиля"
+                    >
+                      Фокус
+                    </button>
+                  </>
                 ) : (
                   <button
                     className="btn-primary"
@@ -485,20 +568,22 @@ export default function App() {
                   disabled={busy}
                   title={
                     p.mostlogin_profile_id
-                      ? "Открыть привязанный профиль через MostLogin Local API"
+                      ? `Открыть привязанный профиль через ${providerMeta(provider).label} Local API`
                       : "Открыть выбранный браузер (или Chrome/Edge по умолчанию)"
                   }
                 >
-                  {p.mostlogin_profile_id ? "MostLogin" : "Браузер"}
+                  {p.mostlogin_profile_id
+                    ? providerMeta(provider).label
+                    : "Браузер"}
                 </button>
                 {p.mostlogin_profile_id && (
                   <button
                     className="btn-ghost"
                     onClick={() => handleCloseMostLogin(p.name)}
                     disabled={busy}
-                    title="Закрыть окно этого профиля в MostLogin"
+                    title={`Закрыть окно этого профиля в ${providerMeta(provider).label}`}
                   >
-                    Закр. ML
+                    Закр.
                   </button>
                 )}
                 {p.proxy && (
@@ -535,19 +620,32 @@ export default function App() {
       </section>
 
       <section className="add-form">
-        <h2>MostLogin Local API</h2>
+        <h2>Антидетект-браузер (Local API)</h2>
         <div className="form-row">
+          <select
+            value={provider}
+            onChange={(e) =>
+              handleProviderChange(e.target.value as AntidetectProvider)
+            }
+            title="Выберите антидетект-браузер"
+          >
+            {ANTIDETECT_PROVIDERS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
           <input
             type="text"
             value={mlApiUrl}
             onChange={(e) => setMlApiUrl(e.target.value)}
-            placeholder="http://127.0.0.1:30898"
+            placeholder={providerMeta(provider).defaultUrl}
           />
           <input
             type="password"
             value={mlApiToken}
             onChange={(e) => setMlApiToken(e.target.value)}
-            placeholder="API-токен (например, Bearer xxx... или просто ключ)"
+            placeholder="API-токен (если требуется, например Bearer xxx)"
           />
           <button
             type="button"
@@ -602,15 +700,17 @@ export default function App() {
             type="text"
             value={newMostLoginId}
             onChange={(e) => setNewMostLoginId(e.target.value)}
-            placeholder="MostLogin profileId (опц.) — запускает профиль через Local API"
+            placeholder={`${providerMeta(provider).label} profileId (опц.) — запускает профиль через Local API`}
           />
           {mlProfiles.length > 0 && (
             <select
               value={newMostLoginId}
               onChange={(e) => setNewMostLoginId(e.target.value)}
-              title="Выбрать профиль из загруженного списка MostLogin"
+              title={`Выбрать профиль из загруженного списка ${providerMeta(provider).label}`}
             >
-              <option value="">-- Выбрать из MostLogin --</option>
+              <option value="">
+                -- Выбрать из {providerMeta(provider).label} --
+              </option>
               {mlProfiles.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} ({m.id.slice(0, 8)}...)
@@ -704,7 +804,7 @@ export default function App() {
             </p>
             <div className="modal-info">
               <div>
-                <strong>Версия:</strong> v1.3.4
+                <strong>Версия:</strong> v{appVersion}
               </div>
               <div>
                 <strong>Стек:</strong> Rust + Tauri v2 (Windows x64)

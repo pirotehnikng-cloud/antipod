@@ -2,11 +2,15 @@
 
 <img src="assets/banner.svg" alt="AntiPod Banner" width="100%" />
 
+<br />
+
+<img src="assets/icon.png" alt="AntiPod Logo" width="96" />
+
 # AntiPod
 
 **Native Rust + Tauri v2 launcher and profile manager for running multiple isolated Google Antigravity instances on Windows**
 
-🌐 **Language:** **English** | [Русский](README.ru.md)
+🌐 **Language:** **English** | [Русский](README.md)
 
 [![Release](https://img.shields.io/github/v/release/pirotehnikng-cloud/antipod?color=2e8540&label=Release)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![Downloads](https://img.shields.io/github/downloads/pirotehnikng-cloud/antipod/total?color=2e8540&label=Downloads)](https://github.com/pirotehnikng-cloud/antipod/releases)
@@ -14,7 +18,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v135) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v140) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli)
 
 </div>
 
@@ -34,12 +38,12 @@
 
 ---
 
-## ✨ Release Features (`v1.3.5`)
+## ✨ Release Features (`v1.4.0`)
 
 Click any section below to expand full details and configuration options:
 
 <details open>
-<summary><b>1. Full Profile Isolation & Launch Modes (IDE and Standalone App)</b></summary>
+<summary><b>1. Full Profile Isolation, Launch Modes (IDE / Standalone App) & Window Focus</b></summary>
 <br>
 
 - **Dedicated Data Directories:** Each profile gets an isolated folder under `AntiPodProfiles/<profile_name>/` (`user-data`, `home`, and optional `extensions` / `chrome-data`).
@@ -47,6 +51,7 @@ Click any section below to expand full details and configuration options:
   - `ide` — full **Antigravity IDE** code editor with isolated user settings, themes, and project workspace.
   - `app` — standalone **Antigravity App** window focused on agent conversations.
 - **Visual Window Identification:** Per-profile titlebar color customization (`titlebar_color`) injected into `settings.json` to easily distinguish active accounts.
+- **One-Click Window Focus:** Each running profile card provides a **Focus** button that restores (if minimized) and brings that account's Antigravity window directly to the foreground.
 - **Automatic Git Worktrees:** When opening the same Git repository across multiple profiles simultaneously, AntiPod automatically creates a separate `git worktree` for secondary profiles to prevent `.git/index.lock` conflicts.
 - **Process Tree Management & RAM Monitoring:** Real-time memory and process count tracking per profile; clicking **Stop** cleanly terminates the entire Windows Job Object process tree.
 
@@ -69,37 +74,46 @@ Click any section below to expand full details and configuration options:
 </details>
 
 <details>
-<summary><b>3. MostLogin Local API Integration & Custom Browser Selection</b></summary>
+<summary><b>3. Universal Antidetect Browser Integration (Local API) & Custom .exe</b></summary>
 <br>
 
-- **Native MostLogin Control (`http://127.0.0.1:30898`):**
-  - Store your Local API endpoint and `Authorization` token directly inside AntiPod.
-  - **Load Profiles** fetches available profiles via `/api/profile/getProfiles` and populates a dropdown selector in the profile editor.
-  - **MostLogin** and **Close ML** buttons on each profile card open (`/api/browser/openBrowser`) and close (`/api/browser/closeProfiles`) the bound browser profile by `profileId`.
+- **Unified Antidetect Browser (Local API) Panel:** Choose your browser from the dropdown and AntiPod automatically fills in its default local API endpoint:
+  - **MostLogin** (`http://127.0.0.1:30898`)
+  - **AdsPower** (`http://127.0.0.1:50325`)
+  - **Dolphin{anty}** (`http://127.0.0.1:3001`)
+  - **Octo Browser** (`http://127.0.0.1:58888`)
+  - **GoLogin** (`http://127.0.0.1:36912`)
+  - **BitBrowser** (`http://127.0.0.1:54345`)
+  - **Undetectable** (`http://127.0.0.1:25325`)
+  - **Linken Sphere** (`http://127.0.0.1:40080`)
+  - **Multilogin** (`http://127.0.0.1:35000`)
+- **One-Click Profile Management:**
+  - **Load Profiles** queries the selected antidetect Local API and populates the profile binding dropdown (manual `profileId` / `user_id` / `uuid` entry is also supported).
+  - Profile card buttons launch and close the bound browser profile directly via its Local API.
 - **Custom Browser Executable (`.exe`):** Point any profile to an antidetect browser or portable browser executable. Non-Chromium launchers are started cleanly without conflicting `--user-data-dir` flags.
-- **Automatic Browser Discovery:** If no custom path or MostLogin ID is configured, AntiPod automatically detects installed browsers in order: `Google Chrome → Microsoft Edge → Brave → Firefox`.
+- **Automatic Browser Discovery:** If no custom path or antidetect ID is configured, AntiPod automatically detects installed browsers in order: `Google Chrome → Microsoft Edge → Brave → Firefox`.
 
 </details>
 
 <details>
-<summary><b>4. Automatic OAuth Link Interception to Clipboard & MostLogin</b></summary>
+<summary><b>4. Automatic OAuth Link Interception to Clipboard & Antidetect Browsers</b></summary>
 <br>
 
 - **No System Default Browser Changes:** When **Intercept OAuth** is enabled in the top bar, AntiPod configures `workbench.externalBrowser` inside the profile's `IDE` `settings.json` to point to `AntiPod.exe` and passes the profile name via `ANTIPOD_PROFILE`.
 - **Instant Background Handling:** Clicking Sign In inside Antigravity IDE routes the OAuth URL to a headless `AntiPod.exe` invocation (without spawning a second GUI window):
   1. Copies the OAuth URL straight to the Windows clipboard.
-  2. If a **MostLogin** profile is bound, opens the URL directly inside the active MostLogin window via its CDP port (`/json/new`) or launches the profile via Local API.
+  2. If an **antidetect browser** profile is bound, opens the URL directly inside the active profile window via its CDP port (`/json/new`) or launches the profile via Local API.
   3. Reports the interception status in the AntiPod notification bar.
 
 </details>
 
 <details>
-<summary><b>5. Portable Mode, System Tray, Autostart & About Dialog</b></summary>
+<summary><b>5. Portable Mode, System Tray, Autostart & Upgrading</b></summary>
 <br>
 
-- **True Portable Mode:** Place an empty `portable.flag` file (or an existing `profiles.toml`) next to `AntiPod.exe` to store all profiles, settings, and `state.json` locally in the application folder without touching `%APPDATA%`.
-- **System Tray Integration:** Closing the main window minimizes AntiPod to the Windows system tray, allowing one-click profile launch/stop with live RAM usage, stopping all instances at once, and toggling Windows startup (`--minimized`).
-- **About (`ⓘ`) & Responsive UI:** Clean dark interface with responsive profile cards and a quick `ⓘ` button in the header displaying current version, license, and GitHub repository link.
+- **True Portable Mode & Safe Upgrades:** Place an empty `portable.flag` file (or an existing `profiles.toml`) next to `AntiPod.exe` to store all profiles, settings, and `state.json` locally in the application folder without touching `%APPDATA%`. To upgrade to a new release, replace **only `AntiPod.exe`** and keep `portable.flag`, `profiles.toml`, `state.json`, and `AntiPodProfiles/` untouched.
+- **System Tray Integration:** Closing the main window minimizes AntiPod to the Windows system tray (with guaranteed icon initialization and minimized-window restore on click), allowing one-click profile launch/stop with live RAM usage, stopping all instances at once, and toggling Windows startup (`--minimized`).
+- **About (`ⓘ`) & Responsive UI:** Clean dark interface with responsive profile cards and a quick `ⓘ` button in the header displaying live version, license, and GitHub repository link.
 
 </details>
 
@@ -107,12 +121,12 @@ Click any section below to expand full details and configuration options:
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v1.3.5-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v1.4.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
-4. *(For MostLogin users)* In the **MostLogin Local API** panel, enter `http://127.0.0.1:30898`, paste your API token (e.g. `Bearer <your_token>`), and click **Load Profiles**.
-5. In **Add or Update Profile**, enter a profile name, select `IDE` or `Standalone App`, bind a MostLogin profile (or pick a custom `.exe` browser), enter and verify your proxy with **Test Proxy**, and click **Save**.
-6. Click **MostLogin** (or **Browser**) to open the browser profile, then click **Launch** to start an isolated Google Antigravity instance.
+4. *(For Antidetect Browser users)* In **Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.
+5. In **Add or Update Profile**, enter a profile name, select `IDE` or `Standalone App`, bind an antidetect profile (or pick a custom `.exe` browser), enter and verify your proxy with **Test Proxy**, and click **Save**.
+6. Click the browser button to open the browser profile, then click **Launch** to start an isolated Google Antigravity instance. Use **Focus** on any running card to jump straight to its window.
 
 ---
 
