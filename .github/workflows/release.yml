@@ -101,6 +101,7 @@ jobs:
           Copy-Item "target\release\antipod.exe" "$cliStage\"
           Copy-Item "examples\profiles.example.toml" "$cliStage\"
           Copy-Item "README.md" "$cliStage\"
+          if (Test-Path "README.ru.md") { Copy-Item "README.ru.md" "$cliStage\" }
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$cliStage\" }
           if (Test-Path "NOTICE") { Copy-Item "NOTICE" "$cliStage\" }
           New-Item -ItemType File -Path "$cliStage\portable.flag" -Force | Out-Null
@@ -118,6 +119,7 @@ jobs:
           Copy-Item $guiExe "$guiStage\AntiPod.exe"
           Copy-Item "examples\profiles.example.toml" "$guiStage\"
           Copy-Item "README.md" "$guiStage\"
+          if (Test-Path "README.ru.md") { Copy-Item "README.ru.md" "$guiStage\" }
           if (Test-Path "LICENSE") { Copy-Item "LICENSE" "$guiStage\" }
           if (Test-Path "NOTICE") { Copy-Item "NOTICE" "$guiStage\" }
           New-Item -ItemType File -Path "$guiStage\portable.flag" -Force | Out-Null

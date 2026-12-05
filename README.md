@@ -4,76 +4,76 @@
 
 # AntiPod
 
-**Нативный лаунчер и менеджер профилей на Rust + Tauri v2 для изолированного запуска нескольких аккаунтов Google Antigravity на Windows**
+**Native Rust + Tauri v2 launcher and profile manager for running multiple isolated Google Antigravity instances on Windows**
 
-🌐 **Язык:** **Русский** | [English](README.en.md)
+🌐 **Language:** **English** | [Русский](README.ru.md)
 
 [![Release](https://img.shields.io/github/v/release/pirotehnikng-cloud/antipod?color=2e8540&label=Release)](https://github.com/pirotehnikng-cloud/antipod/releases)
-[![Downloads](https://img.shields.io/github/downloads/pirotehnikng-cloud/antipod/total?color=2e8540&label=%D0%A1%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9)](https://github.com/pirotehnikng-cloud/antipod/releases)
+[![Downloads](https://img.shields.io/github/downloads/pirotehnikng-cloud/antipod/total?color=2e8540&label=Downloads)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![Windows Build](https://img.shields.io/github/actions/workflow/status/pirotehnikng-cloud/antipod/release.yml?label=Windows%20Build)](https://github.com/pirotehnikng-cloud/antipod/actions)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v150) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli) · [Changelog](CHANGELOG.md)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v150) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
 ---
 
-**AntiPod** позволяет одновременно запускать несколько независимых окон **Google Antigravity** (в режиме **IDE** или **Standalone App**) под разными Google-аккаунтами без конфликтов сессий, куки, кэша и сетевых подключений. Написан на чистом Rust с минимальным потреблением оперативной памяти и поддержкой полностью портативного режима.
+**AntiPod** lets you run multiple isolated **Google Antigravity** windows (**IDE** or **Standalone App** mode) simultaneously under separate Google accounts without session, cookie, cache, or network conflicts. Built in pure Rust with minimal RAM overhead and full portable mode support.
 
 <div align="center">
 
-### Первые тесты: одновременный запуск двух изолированных окон Antigravity
+### Initial Tests: Running Two Isolated Antigravity Instances Side-by-Side
 
-![Первые тесты AntiPod — два независимых окна Google Antigravity](assets/first-test.png)
+![AntiPod initial tests — two isolated Google Antigravity windows](assets/first-test.png)
 
-*Два параллельно запущенных инстанса Google Antigravity с раздельными `user-data-dir`, окружением и сессиями под управлением AntiPod.*
+*Two concurrent Google Antigravity instances running with isolated `user-data-dir`, environment variables, and independent sessions managed by AntiPod.*
 
 </div>
 
 ---
 
-## ✨ Возможности релиза `v1.5.0`
+## ✨ Release Features (`v1.5.0`)
 
-Нажми на нужный раздел ниже, чтобы раскрыть подробное описание и настройки:
+Click any section below to expand full details and configuration options:
 
 <details open>
-<summary><b>1. Полная изоляция профилей, режимы (IDE / Standalone App) и фокус окна</b></summary>
+<summary><b>1. Full Profile Isolation, Launch Modes (IDE / Standalone App) & Window Focus</b></summary>
 <br>
 
-- **Раздельные директории данных:** каждому профилю выделяется собственный каталог внутри `AntiPodProfiles/<имя_профиля>/` (`user-data`, `home`, при необходимости `extensions` и `chrome-data`).
-- **Два режима работы:**
-  - `ide` — полноценный редактор **Antigravity IDE** с независимыми настройками, темой и папкой проекта.
-  - `app` — автономное окно **Antigravity Standalone App** для работы с диалогами агентов.
-- **Визуальная маркировка окон:** настройка индивидуального цвета заголовка (`titlebar_color`) в `settings.json` каждого профиля, чтобы не путать открытые аккаунты.
-- **Быстрый переход к окну (кнопка «Фокус»):** на карточке каждого запущенного профиля доступна кнопка **Фокус**, которая мгновенно разворачивает (если свёрнуто) и выводит на передний план именно окно выбранного аккаунта.
-- **Автоматический Git Worktree:** при открытии одного и того же Git-репозитория в двух разных профилях AntiPod автоматически создаёт отдельный `git worktree` для второго профиля, предотвращая блокировки `.git/index.lock`.
-- **Контроль ресурсов и Job Objects:** мониторинг ОЗУ и количества дочерних процессов в реальном времени по каждому профилю; кнопка **Стоп** гарантированно завершает всё дерево процессов профиля.
+- **Dedicated Data Directories:** Each profile gets an isolated folder under `AntiPodProfiles/<profile_name>/` (`user-data`, `home`, and optional `extensions` / `chrome-data`).
+- **Dual Launch Modes:**
+  - `ide` — full **Antigravity IDE** code editor with isolated user settings, themes, and project workspace.
+  - `app` — standalone **Antigravity App** window focused on agent conversations.
+- **Visual Window Identification:** Per-profile titlebar color customization (`titlebar_color`) injected into `settings.json` to easily distinguish active accounts.
+- **One-Click Window Focus:** Each running profile card provides a **Focus** button that restores (if minimized) and brings that account's Antigravity window directly to the foreground.
+- **Automatic Git Worktrees:** When opening the same Git repository across multiple profiles simultaneously, AntiPod automatically creates a separate `git worktree` for secondary profiles to prevent `.git/index.lock` conflicts.
+- **Process Tree Management & RAM Monitoring:** Real-time memory and process count tracking per profile; clicking **Stop** cleanly terminates the entire Windows Job Object process tree.
 
 </details>
 
 <details>
-<summary><b>2. Встроенный локальный прокси-мост (HTTP / HTTPS / SOCKS5 с авторизацией)</b></summary>
+<summary><b>2. Built-in Local Proxy Bridge (HTTP / HTTPS / SOCKS5 with Authentication)</b></summary>
 <br>
 
-- **Обход ограничений Chromium на прокси с паролем:** Chromium-движок Antigravity не поддерживает авторизацию по логину и паролю в флаге `--proxy-server`. AntiPod поднимает на `127.0.0.1` отдельный локальный TCP-мост для каждого профиля и сам добавляет заголовки `Proxy-Authorization` или выполняет SOCKS5-рукопожатие.
-- **Защита от утечек DNS:** передаёт в Antigravity и изолированный браузер правила `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1`, направляя DNS-запросы через туннель.
-- **Поддерживаемые форматы ввода:**
+- **Authenticated Proxy Support for Chromium:** Chromium-based apps do not accept `username:password` credentials inside `--proxy-server`. AntiPod spins up a dedicated local TCP proxy bridge on `127.0.0.1` per profile, automatically handling `Proxy-Authorization` headers and SOCKS5 handshakes.
+- **DNS Leak Prevention:** Passes `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1` so DNS resolution is routed through the tunnel rather than leaking locally.
+- **Supported Proxy Formats:**
   - `http://user:pass@ip:port`
   - `https://user:pass@ip:port`
-  - `socks5://user:pass@ip:port` (или `socks5h://...`)
-  - `ip:port:user:pass` (короткий формат, автоматически распознаётся как HTTP)
-  - `http://ip:port` или `socks5://ip:port` (без авторизации)
-- **Кнопка «Тест прокси»:** проверяет доступность прокси до и после сохранения профиля (в форме и прямо на карточке), отлавливает ошибку неверного пароля (`HTTP 407`) и выводит **внешний IP, страну, город и пинг в мс**.
+  - `socks5://user:pass@ip:port` (or `socks5h://...`)
+  - `ip:port:user:pass` (shorthand format, defaults to HTTP)
+  - `http://ip:port` or `socks5://ip:port` (unauthenticated)
+- **"Test Proxy" Button:** Verifies proxy connectivity directly from the profile card or edit form before launching, detects authentication failures (`HTTP 407`), and displays **external IP, country, city, and latency (ms)**.
 
 </details>
 
 <details>
-<summary><b>3. Интеграция со всеми популярными антидетект-браузерами (Local API) и выбор .exe</b></summary>
+<summary><b>3. Universal Antidetect Browser Integration (Local API) & Custom .exe</b></summary>
 <br>
 
-- **Универсальный блок «Антидетект-браузер (Local API)»:** выберите нужный браузер в выпадающем списке — AntiPod автоматически подставит стандартный локальный адрес и порт:
+- **Unified Antidetect Browser (Local API) Panel:** Choose your browser from the dropdown and AntiPod automatically fills in its default local API endpoint:
   - **MostLogin** (`http://127.0.0.1:30898`)
   - **AdsPower** (`http://127.0.0.1:50325`)
   - **Dolphin{anty}** (`http://127.0.0.1:3001`)
@@ -83,88 +83,88 @@
   - **Undetectable** (`http://127.0.0.1:25325`)
   - **Linken Sphere** (`http://127.0.0.1:40080`)
   - **Multilogin** (`http://127.0.0.1:35000`)
-- **Управление профилями в 1 клик:**
-  - Кнопка **Загрузить профили** запрашивает список профилей из Local API выбранного антидетект-браузера и заполняет выпадающий список привязки в форме профиля (для GoLogin / Octo ID также можно ввести вручную).
-  - Кнопки **Открыть** (с названием браузера) и **Закр.** на карточке профиля запускают и останавливают привязанный профиль по его `profileId` / `user_id` / `uuid`.
-- **Выбор любого стороннего `.exe` браузера:** в настройках профиля можно указать путь к любому антидетект-браузеру или портативному браузеру. Сторонние лаунчеры запускаются чисто, без конфликтующих флагов `--user-data-dir`.
-- **Умный автопоиск браузера:** если путь не задан, AntiPod автоматически ищет установленный браузер в порядке `Google Chrome → Microsoft Edge → Brave → Firefox`.
+- **One-Click Profile Management:**
+  - **Load Profiles** queries the selected antidetect Local API and populates the profile binding dropdown (manual `profileId` / `user_id` / `uuid` entry is also supported).
+  - Profile card buttons launch and close the bound browser profile directly via its Local API.
+- **Custom Browser Executable (`.exe`):** Point any profile to an antidetect browser or portable browser executable. Non-Chromium launchers are started cleanly without conflicting `--user-data-dir` flags.
+- **Automatic Browser Discovery:** If no custom path or antidetect ID is configured, AntiPod automatically detects installed browsers in order: `Google Chrome → Microsoft Edge → Brave → Firefox`.
 
 </details>
 
 <details>
-<summary><b>4. Автоматический перехват OAuth-ссылок в буфер обмена и антидетект-браузеры</b></summary>
+<summary><b>4. Automatic OAuth Link Interception to Clipboard & Antidetect Browsers</b></summary>
 <br>
 
-- **Без смены системного браузера Windows:** при включённом переключателе **Перехват OAuth** в шапке окна AntiPod прописывает себя в `workbench.externalBrowser` внутри настроек профиля `IDE` и передаёт имя профиля через переменную среды `ANTIPOD_PROFILE`.
-- **Мгновенная обработка ссылки входа:** при нажатии кнопки авторизации Google внутри Antigravity IDE ссылка перехватывается фоновым процессом `AntiPod.exe` (без открытия второго окна GUI):
-  1. Автоматически копируется в буфер обмена Windows.
-  2. Если к профилю привязан **антидетект-браузер**, открывается новой вкладкой прямо в активном окне профиля (через CDP-порт `/json/new` либо запуск профиля через Local API).
-  3. Уведомление об успешном перехвате отображается в строке статуса AntiPod.
+- **No System Default Browser Changes:** When **Intercept OAuth** is enabled in the top bar, AntiPod configures `workbench.externalBrowser` inside the profile's `IDE` `settings.json` to point to `AntiPod.exe` and passes the profile name via `ANTIPOD_PROFILE`.
+- **Instant Background Handling:** Clicking Sign In inside Antigravity IDE routes the OAuth URL to a headless `AntiPod.exe` invocation (without spawning a second GUI window):
+  1. Copies the OAuth URL straight to the Windows clipboard.
+  2. If an **antidetect browser** profile is bound, opens the URL directly inside the active profile window via its CDP port (`/json/new`) or launches the profile via Local API.
+  3. Reports the interception status in the AntiPod notification bar.
 
 </details>
 
 <details>
-<summary><b>5. Портативный режим, системный трей, автозапуск и обновление</b></summary>
+<summary><b>5. Portable Mode, System Tray, Autostart & Upgrading</b></summary>
 <br>
 
-- **Portable-режим и безопасное обновление:** создайте пустой файл `portable.flag` (или положите готовый `profiles.toml`) рядом с `AntiPod.exe` — все профили, настройки и `state.json` будут храниться локально в папке с программой, без записи в `%APPDATA%`. Для обновления на новую версию достаточно заменить **только `AntiPod.exe`**, не трогая `portable.flag`, `profiles.toml`, `state.json` и папку `AntiPodProfiles/`.
-- **Работа в системном трее:** закрытие окна сворачивает AntiPod в трей Windows (с гарантированной инициализацией иконки и восстановлением свёрнутого окна по клику), где доступны быстрый запуск/остановка отдельных профилей с отображением их ОЗУ, остановка всех инстансов сразу и переключение автозапуска с Windows (`--minimized`).
-- **Окно «О программе» (`ⓘ`) и проверка обновлений:** отображение актуальной версии сборки, лицензии, ссылки на репозиторий и встроенная проверка новых релизов на GitHub.
+- **True Portable Mode & Safe Upgrades:** Place an empty `portable.flag` file (or an existing `profiles.toml`) next to `AntiPod.exe` to store all profiles, settings, and `state.json` locally in the application folder without touching `%APPDATA%`. To upgrade to a new release, replace **only `AntiPod.exe`** and keep `portable.flag`, `profiles.toml`, `state.json`, and `AntiPodProfiles/` untouched.
+- **System Tray Integration:** Closing the main window minimizes AntiPod to the Windows system tray (with guaranteed icon initialization and minimized-window restore on click), allowing one-click profile launch/stop with live RAM usage, stopping all instances at once, and toggling Windows startup (`--minimized`).
+- **About (`ⓘ`) & Update Checker:** Clean dark interface displaying the live build version, license, repository link, and built-in GitHub release update checking.
 
 </details>
 
 <details>
-<summary><b>6. Пакетные операции, очистка кэша, экспорт/импорт и журнал событий</b></summary>
+<summary><b>6. Batch Actions, Cache Cleanup, Export/Import & Event Log</b></summary>
 <br>
 
-- **Индивидуальный антидетект-браузер на профиль:** в форме профиля можно выбрать отдельный антидетект-браузер (например, MostLogin для одного профиля и AdsPower для другого) или использовать глобальный по умолчанию.
-- **Пакетная панель действий:** кнопки **Запустить все**, **Остановить все** и **Тест всех прокси** с отображением статуса прокси (IP, страна, пинг или ошибка) прямо на карточках.
-- **Дублирование и очистка кэша:** кнопка **Копия** быстро переносит настройки профиля в форму для создания клона; кнопка **Кэш** очищает временные файлы Chromium/Electron (`Cache`, `Code Cache`, `GPUCache`, `logs`) без потери авторизации и куки.
-- **Экспорт / Импорт конфигурации:** сохранение и восстановление `profiles.toml` через диалог выбора файла.
-- **Подменю в трее и журнал событий:** для активных профилей в трее доступны пункты **«Переключиться к окну»** и **«Остановить»**, а в интерфейсе появилась сворачиваемая панель **Журнал событий**.
+- **Per-Profile Antidetect Provider:** Assign a specific antidetect browser per profile (e.g., MostLogin for one profile and AdsPower for another) or inherit the global default.
+- **Batch Toolbar:** **Launch All**, **Stop All**, and **Test All Proxies** buttons with live proxy status badges (IP, country, latency, or error) displayed directly on each card.
+- **Duplicate & Cache Cleanup:** **Copy** pre-fills the form from an existing profile; **Cache** clears heavy Chromium/Electron cache folders (`Cache`, `Code Cache`, `GPUCache`, `logs`) without touching cookies or login sessions.
+- **Export / Import Config:** Back up and restore `profiles.toml` using native file dialogs.
+- **Tray Submenus & Event Log:** Running profiles in the system tray expose **Focus Window** and **Stop** actions, alongside a collapsible **Event Log** panel in the UI.
 
 </details>
 
 ---
 
-## 🚀 Быстрый старт
+## 🚀 Quick Start
 
-1. Скачайте свежий архив **`AntiPod-v1.5.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
-2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
-3. Запустите `AntiPod.exe`.
-4. *(Для пользователей антидетект-браузеров)* В блоке **Антидетект-браузер (Local API)** выберите ваш браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.
-5. В форме **Добавить или обновить профиль** укажите имя аккаунта, выберите режим (`IDE` или `Standalone App`), привяжите профиль антидетект-браузера (или укажите `.exe` браузера), вставьте прокси и проверьте его кнопкой **Тест прокси**, затем нажмите **Сохранить**.
-6. Нажмите кнопку браузера для открытия окна авторизации и **Запуск** для старта изолированного Google Antigravity. Для переключения к уже открытому окну профиля используйте кнопку **Фокус**.
+1. Download the latest **`AntiPod-v1.5.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
+3. Launch `AntiPod.exe`.
+4. *(For Antidetect Browser users)* In **Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.
+5. In **Add or Update Profile**, enter a profile name, select `IDE` or `Standalone App`, bind an antidetect profile (or pick a custom `.exe` browser), enter and verify your proxy with **Test Proxy**, and click **Save**.
+6. Click the browser button to open the browser profile, then click **Launch** to start an isolated Google Antigravity instance. Use **Focus** on any running card to jump straight to its window.
 
 ---
 
-## 💻 Консольная утилита (`antipod-cli`)
+## 💻 Command-Line Interface (`antipod-cli`)
 
-В состав проекта входит CLI-утилита `antipod.exe` для управления профилями из терминала и PowerShell-скриптов:
+AntiPod includes `antipod.exe` for managing profiles from PowerShell or automated scripts:
 
 <details>
-<summary><b>Показать команды CLI</b></summary>
+<summary><b>Show CLI Commands</b></summary>
 <br>
 
 ```powershell
-# Создать стартовый конфигурационный файл profiles.toml
+# Generate a starter profiles.toml configuration file
 antipod init
 
-# Вывести таблицу всех профилей, привязанных браузеров и прокси
+# List all configured profiles, bound browsers, and proxies
 antipod list
 
-# Запустить изолированный профиль Antigravity (с автоматическим поднятием прокси-моста)
+# Launch an isolated Antigravity profile (with automatic local proxy bridge)
 antipod launch work
 
-# Открыть привязанный профиль MostLogin или браузер для OAuth
+# Open the bound MostLogin profile or browser for OAuth
 antipod browser work
 
-# Показать список профилей из MostLogin Local API
+# Fetch and list profiles from MostLogin Local API
 antipod mostlogin-list
 
-# Проверить прокси по имени профиля или по прямому адресу
+# Test proxy connectivity by profile name or direct proxy URL
 antipod test-proxy work
 antipod test-proxy "socks5://user:pass@1.2.3.4:1080"
 
-# Остановить дерево процессов профиля
+# Terminate the profile process tree
 antipod stop work
