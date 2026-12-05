@@ -129,12 +129,21 @@ jobs:
           Get-ChildItem "target\release\bundle\nsis\*-setup.exe" | Copy-Item -Destination $outDir
           Get-ChildItem "target\release\bundle\msi\*.msi" | Copy-Item -Destination $outDir
 
-          # 4. Единый SHA256SUMS.txt для всех файлов релиза
+          # 4. Единый SHA256SUMS.txt и сводка проверки для описания релиза
+          $bodyLines = @(
+            "All release binaries are built publicly in **GitHub Actions** directly from this repository's open-source code.",
+            "",
+            "### Verify Checksums & VirusTotal",
+            "| Artifact | SHA-256 | VirusTotal |",
+            "|---|---|---|"
+          )
           $hashes = Get-ChildItem $outDir -File | ForEach-Object {
             $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash
+            $bodyLines += "| ``$($_.Name)`` | ``$h`` | [Check](https://www.virustotal.com/gui/file/$($h.ToLower())) |"
             "$h  $($_.Name)"
           }
           $hashes | Out-File -FilePath "$outDir\SHA256SUMS.txt" -Encoding ascii
+          $bodyLines | Out-File -FilePath "release-body.md" -Encoding utf8
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
@@ -142,6 +151,7 @@ jobs:
           tag_name: ${{ needs.check-version.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: "AntiPod ${{ needs.check-version.outputs.tag }}"
+          body_path: release-body.md
           generate_release_notes: true
           files: |
             release-artifacts/*

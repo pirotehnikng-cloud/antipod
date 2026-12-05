@@ -168,3 +168,29 @@ antipod test-proxy "socks5://user:pass@1.2.3.4:1080"
 
 # Terminate the profile process tree
 antipod stop work
+```
+
+</details>
+
+---
+
+## 🔒 Security, SmartScreen & Verification
+
+All release executables (`AntiPod.exe`, `antipod.exe`, `.msi`, `-setup.exe`) are **open-source (Apache-2.0)** and built publicly on **GitHub Actions** — never uploaded from a private machine.
+
+<details>
+<summary><b>How to verify downloads &amp; why Windows SmartScreen may appear</b></summary>
+<br>
+
+- **Windows SmartScreen:** Open-source projects without a paid EV Code Signing Certificate may trigger a *"Windows protected your PC"* prompt on first run. Click **More info → Run anyway**, or verify the file first using the steps below.
+- **SHA-256 & VirusTotal:** Every release includes `SHA256SUMS.txt` and direct **VirusTotal** links in the release notes. You can verify your downloaded file locally in PowerShell:
+  ```powershell
+  Get-FileHash .\AntiPod.exe -Algorithm SHA256
+  ```
+- **Build from Source:** You can inspect the entire Rust + TypeScript codebase and compile it yourself:
+  ```powershell
+  cargo build -p antipod-cli --release
+  cd crates/antipod-gui; npm install; npx tauri build
+  ```
+
+</details>

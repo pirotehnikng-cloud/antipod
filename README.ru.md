@@ -168,3 +168,29 @@ antipod test-proxy "socks5://user:pass@1.2.3.4:1080"
 
 # Остановить дерево процессов профиля
 antipod stop work
+```
+
+</details>
+
+---
+
+## 🔒 Безопасность, SmartScreen и проверка `.exe`
+
+Все релизные файлы (`AntiPod.exe`, `antipod.exe`, `.msi`, `-setup.exe`) имеют открытый исходный код (**Apache-2.0**) и собираются **публично в GitHub Actions**, а не с локального компьютера.
+
+<details>
+<summary><b>Как проверить файлы и почему может появляться Windows SmartScreen</b></summary>
+<br>
+
+- **Windows SmartScreen:** у бесплатных open-source проектов без дорогого EV-сертификата подписи кода Windows может показать предупреждение *«Система Windows защитила ваш компьютер»*. Нажмите **Подробнее → Выполнить в любом случае**, предварительно сверив хэш файла.
+- **SHA-256 и VirusTotal:** к каждому релизу прикладывается `SHA256SUMS.txt` и прямые ссылки на **VirusTotal** прямо в описании релиза. Проверить скачанный файл в PowerShell:
+  ```powershell
+  Get-FileHash .\AntiPod.exe -Algorithm SHA256
+  ```
+- **Сборка из исходников:** вы всегда можете изучить весь код на Rust + TypeScript и собрать программу самостоятельно:
+  ```powershell
+  cargo build -p antipod-cli --release
+  cd crates/antipod-gui; npm install; npx tauri build
+  ```
+
+</details>
