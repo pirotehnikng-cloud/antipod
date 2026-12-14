@@ -32,15 +32,20 @@ jobs:
           echo "Keeping release: ${KEEP_TAG}"
 
           RELEASES=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.tag_name != \"${KEEP_TAG}\") | \"\(.id) \(.tag_name)\"")
-          if [ -z "$RELEASES" ]; then
+          if [ -n "$RELEASES" ]; then
+            echo "$RELEASES" | while read -r ID TAG; do
+              echo "Deleting release ID=${ID} (tag=${TAG})..."
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${ID}"
+              if [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
+                gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" 2>/dev/null || true
+              fi
+            done
+          else
             echo "No old releases found."
-            exit 0
           fi
 
-          echo "$RELEASES" | while read -r ID TAG; do
-            echo "Deleting release ID=${ID} (tag=${TAG})..."
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${ID}"
-            if [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
-              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" 2>/dev/null || true
-            fi
-          done
+          KEEP_ID=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${KEEP_TAG}" --jq '.id' 2>/dev/null || true)
+          if [ -n "$KEEP_ID" ]; then
+            echo "Refreshing GitHub release cache for ID=${KEEP_ID}..."
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${KEEP_ID}" -F draft=false >/dev/null
+          fi
