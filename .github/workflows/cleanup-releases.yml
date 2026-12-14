@@ -1,0 +1,40 @@
+name: Cleanup Old Releases
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_tag:
+        description: "Tag to keep (leave empty to keep current Cargo.toml version)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    name: Delete Old GitHub Releases
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Delete all releases except keep_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_KEEP_TAG: ${{ inputs.keep_tag }}
+        run: |
+          if [ -n "$INPUT_KEEP_TAG" ]; then
+            KEEP_TAG="$INPUT_KEEP_TAG"
+          else
+            VER=$(grep -m1 -E '^version[[:space:]]*=[[:space:]]*"' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '\r')
+            KEEP_TAG="v${VER}"
+          fi
+          echo "Keeping release: ${KEEP_TAG}"
+
+          TAGS=$(gh release list --limit 100 --json tagName -q '.[].tagName')
+          for TAG in $TAGS; do
+            if [ "$TAG" != "$KEEP_TAG" ]; then
+              echo "Deleting release ${TAG}..."
+              gh release delete "$TAG" --yes --cleanup-tag
+            fi
+          done
