@@ -31,10 +31,16 @@ jobs:
           fi
           echo "Keeping release: ${KEEP_TAG}"
 
-          TAGS=$(gh release list --limit 100 --json tagName -q '.[].tagName')
-          for TAG in $TAGS; do
-            if [ "$TAG" != "$KEEP_TAG" ]; then
-              echo "Deleting release ${TAG}..."
-              gh release delete "$TAG" --yes --cleanup-tag
+          RELEASES=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq ".[] | select(.tag_name != \"${KEEP_TAG}\") | \"\(.id) \(.tag_name)\"")
+          if [ -z "$RELEASES" ]; then
+            echo "No old releases found."
+            exit 0
+          fi
+
+          echo "$RELEASES" | while read -r ID TAG; do
+            echo "Deleting release ID=${ID} (tag=${TAG})..."
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${ID}"
+            if [ -n "$TAG" ] && [ "$TAG" != "null" ]; then
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" 2>/dev/null || true
             fi
           done
