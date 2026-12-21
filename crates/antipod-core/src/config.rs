@@ -221,6 +221,40 @@ pub fn upsert_profile(profile: ProfileConfig) -> Result<AppConfig, CoreError> {
     Ok(cfg)
 }
 
+pub fn update_or_rename_profile(
+    original_name: Option<&str>,
+    profile: ProfileConfig,
+) -> Result<AppConfig, CoreError> {
+    let Some(orig) = original_name.map(str::trim).filter(|s| !s.is_empty()) else {
+        return upsert_profile(profile);
+    };
+    if orig == profile.name {
+        return upsert_profile(profile);
+    }
+
+    let mut cfg = load_config()?;
+    if cfg.profiles.iter().any(|p| p.name == profile.name) {
+        return Err(CoreError::Config(format!(
+            "Профиль '{}' уже существует",
+            profile.name
+        )));
+    }
+
+    let old_dir = cfg.profiles_root.join(orig);
+    let new_dir = cfg.profiles_root.join(&profile.name);
+    if old_dir.exists() && !new_dir.exists() {
+        let _ = fs::rename(&old_dir, &new_dir);
+    }
+
+    if let Some(existing) = cfg.profiles.iter_mut().find(|p| p.name == orig) {
+        *existing = profile;
+    } else {
+        cfg.profiles.push(profile);
+    }
+    save_config(&cfg)?;
+    Ok(cfg)
+}
+
 pub fn remove_profile(name: &str) -> Result<AppConfig, CoreError> {
     let mut cfg = load_config()?;
     cfg.profiles.retain(|p| p.name != name);

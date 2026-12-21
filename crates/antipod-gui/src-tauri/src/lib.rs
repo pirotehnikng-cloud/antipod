@@ -73,6 +73,7 @@ struct MostLoginSettings {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SaveProfileInput {
+    original_name: Option<String>,
     name: String,
     mode: LaunchMode,
     titlebar_color: String,
@@ -708,17 +709,20 @@ fn save_profile(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    antipod_core::upsert_profile(ProfileConfig {
-        name: trimmed.to_string(),
-        mode: input.mode,
-        titlebar_color: input.titlebar_color,
-        default_project: PathBuf::from(input.default_project),
-        chrome_profile: input.chrome_profile,
-        browser_path: normalized_browser,
-        antidetect_provider: input.antidetect_provider,
-        mostlogin_profile_id: normalized_ml_id,
-        proxy: normalized_proxy.clone(),
-    })
+    antipod_core::update_or_rename_profile(
+        input.original_name.as_deref(),
+        ProfileConfig {
+            name: trimmed.to_string(),
+            mode: input.mode,
+            titlebar_color: input.titlebar_color,
+            default_project: PathBuf::from(input.default_project),
+            chrome_profile: input.chrome_profile,
+            browser_path: normalized_browser,
+            antidetect_provider: input.antidetect_provider,
+            mostlogin_profile_id: normalized_ml_id,
+            proxy: normalized_proxy.clone(),
+        },
+    )
     .map_err(|e| e.to_string())?;
 
     if let Ok(mut bridges) = state.bridges.lock() {

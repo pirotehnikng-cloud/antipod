@@ -155,6 +155,9 @@ export default function App() {
   >("");
   const [newMostLoginId, setNewMostLoginId] = useState("");
   const [newProxy, setNewProxy] = useState("");
+  const [editingOriginalName, setEditingOriginalName] = useState<string | null>(
+    null
+  );
 
   async function refresh() {
     try {
@@ -459,6 +462,7 @@ export default function App() {
   }
 
   function handleDuplicateProfile(p: ProfileStatus) {
+    setEditingOriginalName(null);
     setNewName(`${p.name}-copy`);
     setNewMode(p.mode);
     setNewColor(p.titlebar_color);
@@ -474,6 +478,7 @@ export default function App() {
   }
 
   function handleEditProfile(p: ProfileStatus) {
+    setEditingOriginalName(p.name);
     setNewName(p.name);
     setNewMode(p.mode);
     setNewColor(p.titlebar_color);
@@ -606,6 +611,7 @@ export default function App() {
     try {
       await invoke("save_profile", {
         input: {
+          originalName: editingOriginalName,
           name: newName.trim(),
           mode: newMode,
           titlebarColor: newColor,
@@ -617,7 +623,12 @@ export default function App() {
           proxy: newProxy.trim() || null,
         },
       });
-      setStatusMsg(`Профиль "${newName.trim()}" сохранён`);
+      setStatusMsg(
+        editingOriginalName
+          ? `Профиль "${newName.trim()}" обновлён`
+          : `Профиль "${newName.trim()}" сохранён`
+      );
+      setEditingOriginalName(null);
       setNewName("");
       setNewBrowserPath("");
       setNewProfileProvider("");
@@ -971,7 +982,11 @@ export default function App() {
       </section>
 
       <form className="add-form" onSubmit={handleAddProfile}>
-        <h2>Добавить или обновить профиль</h2>
+        <h2>
+          {editingOriginalName
+            ? `Редактирование профиля "${editingOriginalName}"`
+            : "Добавить или обновить профиль"}
+        </h2>
         <div className="form-row">
           <input
             type="text"
@@ -1102,8 +1117,25 @@ export default function App() {
             Выбрать папку
           </button>
           <button type="submit" className="btn-primary" disabled={busy}>
-            Сохранить
+            {editingOriginalName ? "Обновить" : "Сохранить"}
           </button>
+          {editingOriginalName && (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                setEditingOriginalName(null);
+                setNewName("");
+                setNewBrowserPath("");
+                setNewProfileProvider("");
+                setNewMostLoginId("");
+                setNewProxy("");
+              }}
+              disabled={busy}
+            >
+              Отмена
+            </button>
+          )}
         </div>
       </form>
 
