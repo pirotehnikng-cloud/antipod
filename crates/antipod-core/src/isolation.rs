@@ -3,6 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use directories::BaseDirs;
+use serde::Serialize;
+
 use crate::CoreError;
 
 pub struct IsolatedPaths {
@@ -160,9 +163,177 @@ pub fn clear_profile_cache(profiles_root: &Path, profile_name: &str) -> Result<u
     Ok(freed)
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SystemImportStats {
+    pub files_copied: usize,
+    pub bytes_copied: u64,
+    pub copied_user_data: bool,
+    pub copied_gemini: bool,
+    pub copied_extensions: bool,
+}
+
+fn copy_dir_filtered(
+    src: &Path,
+    dst: &Path,
+    skip_dirs: &[&str],
+    skip_files: &[&str],
+    stats: &mut SystemImportStats,
+) -> Result<(), CoreError> {
+    if !src.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(dst)?;
+
+    let entries = fs::read_dir(src)?;
+    for entry in entries.flatten() {
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        let src_path = entry.path();
+        let dst_path = dst.join(&name_os);
+
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        if file_type.is_dir() {
+            if skip_dirs.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            copy_dir_filtered(&src_path, &dst_path, skip_dirs, skip_files, stats)?;
+        } else if file_type.is_file() {
+            if skip_files.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+                continue;
+            }
+            if let Ok(bytes) = fs::copy(&src_path, &dst_path) {
+                stats.files_copied += 1;
+                stats.bytes_copied = stats.bytes_copied.saturating_add(bytes);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Копирует основной системный аккаунт Antigravity (%APPDATA%\Antigravity и ~/.gemini) в профиль AntiPod,
+/// пропуская тяжёлые кэши и lock-файлы.
+pub fn import_system_account(
+    profiles_root: &Path,
+    profile_name: &str,
+    isolate_extensions: bool,
+) -> Result<SystemImportStats, CoreError> {
+    let base_dirs = BaseDirs::new()
+        .ok_or_else(|| CoreError::Config("Не удалось определить системные папки пользователя".to_string()))?;
+
+    let real_home = env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| base_dirs.home_dir().to_path_buf());
+
+    let user_data_src = base_dirs.config_dir().join("Antigravity");
+    let gemini_src = real_home.join(".gemini");
+    let extensions_src = real_home.join(".antigravity").join("extensions");
+
+    if !user_data_src.exists() && !gemini_src.exists() {
+        return Err(CoreError::Config(
+            "Системный аккаунт Antigravity не найден (%APPDATA%\\Antigravity и ~/.gemini отсутствуют)".to_string(),
+        ));
+    }
+
+    let profile_root = profiles_root.join(profile_name);
+    let user_data_dst = profile_root.join("user-data");
+    let gemini_dst = profile_root.join("home").join(".gemini");
+    let extensions_dst = if isolate_extensions {
+        profile_root.join("extensions")
+    } else {
+        profiles_root.join("_shared-extensions")
+    };
+
+    let skip_user_data_dirs = [
+        "Cache",
+        "Code Cache",
+        "GPUCache",
+        "DawnCache",
+        "DawnGraphiteCache",
+        "DawnWebGPUCache",
+        "CachedData",
+        "GrShaderCache",
+        "ShaderCache",
+        "Crashpad",
+        "logs",
+    ];
+    let skip_lock_files = [
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "lockfile",
+    ];
+
+    let mut stats = SystemImportStats::default();
+
+    if user_data_src.exists() {
+        copy_dir_filtered(
+            &user_data_src,
+            &user_data_dst,
+            &skip_user_data_dirs,
+            &skip_lock_files,
+            &mut stats,
+        )?;
+        stats.copied_user_data = true;
+    }
+
+    if gemini_src.exists() {
+        copy_dir_filtered(
+            &gemini_src,
+            &gemini_dst,
+            &["tmp"],
+            &skip_lock_files,
+            &mut stats,
+        )?;
+        stats.copied_gemini = true;
+    }
+
+    if extensions_src.exists() {
+        copy_dir_filtered(
+            &extensions_src,
+            &extensions_dst,
+            &[],
+            &skip_lock_files,
+            &mut stats,
+        )?;
+        stats.copied_extensions = true;
+    }
+
+    Ok(stats)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_dir_filtered_skips_cache_and_locks() {
+        let base = env::temp_dir().join(format!("antipod_import_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dst = base.join("dst");
+
+        fs::create_dir_all(src.join("Cache")).expect("cache");
+        fs::create_dir_all(src.join("User")).expect("user");
+        fs::write(src.join("Cache").join("junk"), b"12345").expect("write junk");
+        fs::write(src.join("SingletonLock"), b"lock").expect("write lock");
+        fs::write(src.join("User").join("settings.json"), b"{}").expect("write settings");
+
+        let mut stats = SystemImportStats::default();
+        copy_dir_filtered(&src, &dst, &["Cache"], &["SingletonLock"], &mut stats).expect("copy");
+
+        assert_eq!(stats.files_copied, 1);
+        assert!(!dst.join("Cache").exists());
+        assert!(!dst.join("SingletonLock").exists());
+        assert!(dst.join("User").join("settings.json").exists());
+
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn clears_only_cache_dirs() {

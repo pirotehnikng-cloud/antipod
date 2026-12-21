@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v150) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli) · [Changelog](CHANGELOG.md)
+[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v160) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Возможности релиза `v1.5.0`
+## ✨ Возможности релиза `v1.6.0`
 
 Нажми на нужный раздел ниже, чтобы раскрыть подробное описание и настройки:
 
@@ -121,6 +121,7 @@
 - **Пакетная панель действий:** кнопки **Запустить все**, **Остановить все** и **Тест всех прокси** с отображением статуса прокси (IP, страна, пинг или ошибка) прямо на карточках.
 - **Дублирование и очистка кэша:** кнопка **Копия** быстро переносит настройки профиля в форму для создания клона; кнопка **Кэш** очищает временные файлы Chromium/Electron (`Cache`, `Code Cache`, `GPUCache`, `logs`) без потери авторизации и куки.
 - **Экспорт / Импорт конфигурации:** сохранение и восстановление `profiles.toml` через диалог выбора файла.
+- **Импорт системного аккаунта («Импорт из системы»):** перенос уже установленного в системе аккаунта Antigravity (`%APPDATA%\Antigravity`, `~/.gemini` и расширений) в изолированный профиль AntiPod в один клик с пропуском тяжёлых кэшей.
 - **Подменю в трее и журнал событий:** для активных профилей в трее доступны пункты **«Переключиться к окну»** и **«Остановить»**, а в интерфейсе появилась сворачиваемая панель **Журнал событий**.
 
 </details>
@@ -129,7 +130,7 @@
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v1.5.1-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v1.6.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* В блоке **Антидетект-браузер (Local API)** выберите ваш браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.

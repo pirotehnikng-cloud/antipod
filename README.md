@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v150) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v160) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v1.5.0`)
+## ✨ Release Features (`v1.6.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -121,6 +121,7 @@ Click any section below to expand full details and configuration options:
 - **Batch Toolbar:** **Launch All**, **Stop All**, and **Test All Proxies** buttons with live proxy status badges (IP, country, latency, or error) displayed directly on each card.
 - **Duplicate & Cache Cleanup:** **Copy** pre-fills the form from an existing profile; **Cache** clears heavy Chromium/Electron cache folders (`Cache`, `Code Cache`, `GPUCache`, `logs`) without touching cookies or login sessions.
 - **Export / Import Config:** Back up and restore `profiles.toml` using native file dialogs.
+- **Import System Account:** Migrate your existing system Antigravity installation (`%APPDATA%\Antigravity`, `~/.gemini`, and extensions) into an isolated AntiPod profile in one click without copying heavy caches.
 - **Tray Submenus & Event Log:** Running profiles in the system tray expose **Focus Window** and **Stop** actions, alongside a collapsible **Event Log** panel in the UI.
 
 </details>
@@ -129,7 +130,7 @@ Click any section below to expand full details and configuration options:
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v1.5.1-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v1.6.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* In **Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

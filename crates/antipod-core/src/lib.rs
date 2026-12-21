@@ -27,7 +27,7 @@ pub use config::{
     save_antidetect_settings, save_config, save_intercept_oauth, save_mostlogin_settings,
     set_mostlogin_cdp_port, upsert_profile, AppConfig, LaunchMode, ProfileConfig,
 };
-pub use isolation::clear_profile_cache;
+pub use isolation::{clear_profile_cache, import_system_account, SystemImportStats};
 pub use job::focus_process_window;
 pub use launcher::{
     launch_by_name, launch_by_name_with_proxy, launch_detached, launch_detached_with_proxy,

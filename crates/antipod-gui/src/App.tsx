@@ -64,6 +64,14 @@ interface UpdateCheckInfo {
   hasUpdate: boolean;
 }
 
+interface SystemImportStats {
+  files_copied: number;
+  bytes_copied: number;
+  copied_user_data: boolean;
+  copied_gemini: boolean;
+  copied_extensions: boolean;
+}
+
 interface ProxyTestResult {
   ip: string;
   country: string;
@@ -117,7 +125,10 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("1.5.0");
+  const [appVersion, setAppVersion] = useState("1.6.0");
+  const [showSystemImport, setShowSystemImport] = useState(false);
+  const [sysImportName, setSysImportName] = useState("main");
+  const [sysImportMode, setSysImportMode] = useState<LaunchMode>("ide");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
@@ -546,6 +557,30 @@ export default function App() {
     setLogs([]);
   }
 
+  async function handleSystemImport(e: FormEvent) {
+    e.preventDefault();
+    const targetName = sysImportName.trim();
+    if (!targetName) return;
+    setBusy(true);
+    setStatusMsg(`Импортируем системный аккаунт в "${targetName}"...`);
+    try {
+      const stats = await invoke<SystemImportStats>("import_system_profile", {
+        name: targetName,
+        mode: sysImportMode,
+      });
+      const mb = (stats.bytes_copied / (1024 * 1024)).toFixed(1);
+      setStatusMsg(
+        `Системный аккаунт перенесён в "${targetName}" (${stats.files_copied} файлов, ${mb} MB)`
+      );
+      setShowSystemImport(false);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка импорта из системы: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handlePickFolder() {
     const selected = await open({ directory: true, multiple: false });
     if (typeof selected === "string") {
@@ -707,6 +742,14 @@ export default function App() {
         </button>
         <button type="button" onClick={handleImportConfig} disabled={busy}>
           Импорт
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowSystemImport(true)}
+          disabled={busy}
+          title="Перенести основной аккаунт Antigravity из системы в AntiPod"
+        >
+          Импорт из системы
         </button>
         <button
           type="button"
@@ -1084,6 +1127,65 @@ export default function App() {
             )}
           </div>
         </section>
+      )}
+
+      {showSystemImport && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowSystemImport(false)}
+        >
+          <form
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSystemImport}
+          >
+            <div className="modal-head">
+              <h2>Импорт системного аккаунта</h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowSystemImport(false)}
+                title="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+            <p className="modal-desc">
+              Скопирует сессию, настройки, историю диалогов и расширения из
+              обычного Antigravity (<code>%APPDATA%\Antigravity</code> и{" "}
+              <code>~/.gemini</code>) в профиль AntiPod без тяжёлого кэша.
+              Перед импортом закройте обычный Antigravity.
+            </p>
+            <div className="form-row" style={{ marginBottom: 14 }}>
+              <input
+                type="text"
+                value={sysImportName}
+                onChange={(e) => setSysImportName(e.target.value)}
+                placeholder="Имя профиля (например, main)"
+                required
+              />
+              <select
+                value={sysImportMode}
+                onChange={(e) => setSysImportMode(e.target.value as LaunchMode)}
+              >
+                <option value="ide">IDE</option>
+                <option value="app">Standalone App</option>
+              </select>
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                onClick={() => setShowSystemImport(false)}
+                disabled={busy}
+              >
+                Отмена
+              </button>
+              <button type="submit" className="btn-primary" disabled={busy}>
+                {busy ? "Копирование..." : "Импортировать"}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {showAbout && (

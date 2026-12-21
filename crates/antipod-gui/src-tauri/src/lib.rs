@@ -591,6 +591,57 @@ fn import_config(path: String, app: AppHandle, state: State<'_, AppState>) -> Re
 }
 
 #[tauri::command]
+async fn import_system_profile(
+    name: String,
+    mode: LaunchMode,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::SystemImportStats, String> {
+    let trimmed = name.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Имя профиля не может быть пустым".to_string());
+    }
+
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let profiles_root = cfg.profiles_root.clone();
+    let isolate_ext = cfg.isolate_extensions;
+    let target_name = trimmed.clone();
+
+    let stats = tauri::async_runtime::spawn_blocking(move || {
+        antipod_core::import_system_account(&profiles_root, &target_name, isolate_ext)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока импорта: {e}"))?
+    .map_err(|e| e.to_string())?;
+
+    if !cfg.profiles.iter().any(|p| p.name == trimmed) {
+        antipod_core::upsert_profile(ProfileConfig {
+            name: trimmed.clone(),
+            mode,
+            titlebar_color: "#2b3a55".to_string(),
+            default_project: PathBuf::from(r"C:\Projects"),
+            chrome_profile: None,
+            browser_path: None,
+            antidetect_provider: None,
+            mostlogin_profile_id: None,
+            proxy: None,
+        })
+        .map_err(|e| e.to_string())?;
+    }
+
+    let mb = stats.bytes_copied as f64 / (1024.0 * 1024.0);
+    append_log(
+        &state,
+        format!(
+            "Импортирован системный аккаунт в профиль \"{trimmed}\" ({} файлов, {mb:.1} MB)",
+            stats.files_copied
+        ),
+    );
+    refresh_tray(&app);
+    Ok(stats)
+}
+
+#[tauri::command]
 fn get_logs(state: State<'_, AppState>) -> Vec<String> {
     state
         .logs
@@ -847,6 +898,7 @@ pub fn run() {
             clear_profile_cache,
             export_config,
             import_config,
+            import_system_profile,
             get_logs,
             clear_logs,
             add_log,

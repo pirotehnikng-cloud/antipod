@@ -5,6 +5,13 @@
 
 ---
 
+## [v1.6.0] — 2026-12-21
+
+### Добавлено
+- **Импорт системного аккаунта («Импорт из системы»):** перенос уже установленного в системе основного аккаунта Antigravity (`%APPDATA%\Antigravity`, `~/.gemini` и `~/.antigravity/extensions`) в изолированный профиль AntiPod в 1 клик с автоматическим пропуском тяжёлых кэшей и lock-файлов.
+
+---
+
 ## [v1.5.1] — 2026-12-21
 
 ### Исправлено
@@ -88,6 +95,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v1.6.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.6.0
 [v1.5.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.5.1
 [v1.5.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.5.0
 [v1.3.4]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.3.4
