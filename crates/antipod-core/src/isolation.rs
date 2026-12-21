@@ -34,8 +34,11 @@ pub fn prepare_profile_dirs(
     ensure_junction(&home.join("Projects"), project_dir)?;
 
     if let Ok(real_home) = env::var("USERPROFILE") {
-        let ssh_target = PathBuf::from(real_home).join(".ssh");
-        ensure_junction(&home.join(".ssh"), &ssh_target)?;
+        let real_home_path = PathBuf::from(real_home);
+        for folder in [".ssh", ".crossmem", ".antigravity-features-v2"] {
+            let target = real_home_path.join(folder);
+            ensure_junction(&home.join(folder), &target)?;
+        }
     }
 
     Ok(IsolatedPaths {
