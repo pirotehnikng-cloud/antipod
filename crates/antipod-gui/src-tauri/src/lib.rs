@@ -752,6 +752,134 @@ fn delete_profile(name: String, app: AppHandle, state: State<'_, AppState>) -> R
     Ok(())
 }
 
+#[derive(Serialize)]
+struct AssistantSettings {
+    enable_mcp_memory: bool,
+    enable_ru_patch: bool,
+    gemini_api_key: Option<String>,
+    ru_patch_status: antipod_core::RussianPatchStatus,
+}
+
+#[tauri::command]
+async fn reindex_memory_chats(state: State<'_, AppState>) -> Result<antipod_core::IndexStats, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let root = cfg.profiles_root.clone();
+    let stats = tauri::async_runtime::spawn_blocking(move || antipod_core::reindex_profile_chats(&root))
+        .await
+        .map_err(|e| format!("Ошибка потока индексации: {e}"))?
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!(
+            "Индекс чатов обновлён: {} профилей, {} документов",
+            stats.profiles_scanned, stats.documents_indexed
+        ),
+    );
+    Ok(stats)
+}
+
+#[tauri::command]
+fn search_memory_chats(
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<antipod_core::ChatSearchHit>, String> {
+    antipod_core::search_chats(&query, limit.unwrap_or(25)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_memory_cards(limit: Option<usize>) -> Result<Vec<antipod_core::MemoryCard>, String> {
+    antipod_core::list_memories(limit.unwrap_or(50)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_memory_cards(
+    query: String,
+    scope: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<antipod_core::MemoryCard>, String> {
+    antipod_core::search_memories(&query, scope.as_deref(), limit.unwrap_or(30))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_memory_card(
+    scope: String,
+    title: String,
+    content: String,
+    tags: String,
+    source_profile: String,
+    state: State<'_, AppState>,
+) -> Result<i64, String> {
+    let id = antipod_core::save_memory(&scope, &title, &content, &tags, &source_profile)
+        .map_err(|e| e.to_string())?;
+    append_log(&state, format!("Сохранена карточка памяти #{id}: \"{title}\""));
+    Ok(id)
+}
+
+#[tauri::command]
+fn delete_memory_card(id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    antipod_core::delete_memory(id).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Удалена карточка памяти #{id}"));
+    Ok(())
+}
+
+#[tauri::command]
+fn build_profile_handoff(name: String) -> Result<antipod_core::HandoffBundle, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    antipod_core::build_handoff_bundle(&cfg.profiles_root, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_assistant_settings() -> Result<AssistantSettings, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let ru_patch_status = antipod_core::russian_patch_status(cfg.exe_path.as_ref());
+    Ok(AssistantSettings {
+        enable_mcp_memory: cfg.enable_mcp_memory,
+        enable_ru_patch: cfg.enable_ru_patch,
+        gemini_api_key: cfg.gemini_api_key,
+        ru_patch_status,
+    })
+}
+
+#[tauri::command]
+fn save_assistant_config(
+    enable_mcp_memory: bool,
+    enable_ru_patch: bool,
+    gemini_api_key: Option<String>,
+    apply_patch_now: bool,
+    state: State<'_, AppState>,
+) -> Result<AssistantSettings, String> {
+    let cfg = antipod_core::save_assistant_settings(
+        enable_mcp_memory,
+        enable_ru_patch,
+        gemini_api_key,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let ru_patch_status = if apply_patch_now {
+        if enable_ru_patch {
+            let st = antipod_core::apply_russian_patch(cfg.exe_path.as_ref())
+                .map_err(|e| e.to_string())?;
+            append_log(&state, "Применён опциональный патч русификации Antigravity IDE");
+            st
+        } else {
+            let st = antipod_core::remove_russian_patch(cfg.exe_path.as_ref())
+                .map_err(|e| e.to_string())?;
+            append_log(&state, "Патч русификации Antigravity IDE откачен");
+            st
+        }
+    } else {
+        antipod_core::russian_patch_status(cfg.exe_path.as_ref())
+    };
+
+    Ok(AssistantSettings {
+        enable_mcp_memory: cfg.enable_mcp_memory,
+        enable_ru_patch: cfg.enable_ru_patch,
+        gemini_api_key: cfg.gemini_api_key,
+        ru_patch_status,
+    })
+}
+
 #[tauri::command]
 fn get_autostart(app: AppHandle) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
@@ -775,6 +903,11 @@ fn open_releases() -> Result<(), String> {
 }
 
 pub fn run() {
+    if std::env::args().any(|arg| arg == "--mcp-memory") {
+        let _ = antipod_core::run_mcp_memory_server();
+        return;
+    }
+
     if let Some(url) = antipod_core::extract_url_from_args(std::env::args()) {
         let _ = antipod_core::handle_intercepted_url(&url);
         return;
@@ -911,7 +1044,16 @@ pub fn run() {
             delete_profile,
             get_autostart,
             set_autostart,
-            open_releases
+            open_releases,
+            reindex_memory_chats,
+            search_memory_chats,
+            list_memory_cards,
+            search_memory_cards,
+            save_memory_card,
+            delete_memory_card,
+            build_profile_handoff,
+            get_assistant_settings,
+            save_assistant_config
         ])
         .run(tauri::generate_context!())
         .expect("Ошибка запуска AntiPod GUI");

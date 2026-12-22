@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v160) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli) · [Changelog](CHANGELOG.md)
+[Скачать релиз для Windows](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Возможности релиза](#-возможности-релиза-v200) · [Быстрый старт](#-быстрый-старт) · [CLI-утилита](#-консольная-утилита-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Возможности релиза `v1.6.0`
+## ✨ Возможности релиза `v2.0.0`
 
 Нажми на нужный раздел ниже, чтобы раскрыть подробное описание и настройки:
 
@@ -126,11 +126,22 @@
 
 </details>
 
+<details>
+<summary><b>7. Единый поиск по чатам, встроенный MCP памяти, «Эстафета» и русификация IDE</b></summary>
+<br>
+
+- **Поиск по чатам всех профилей (SQLite FTS5):** база `antipod_memory.db` индексирует диалоги и артефакты всех изолированных профилей с мгновенным поиском и переходом к нужному окну.
+- **Встроенный MCP-сервер памяти (`antipod-memory`):** лёгкий stdio MCP-сервер на Rust (`AntiPod.exe --mcp-memory` / `antipod mcp-memory`), автоматически подключается в `mcp_config.json` каждого профиля (`memory_search`, `memory_save`, `memory_list`, `memory_delete`).
+- **«Эстафета аккаунтов»:** если на одном аккаунте закончились лимиты, кнопка **Эстафета** собирает конспект последнего диалога и карточек памяти (с опциональным сжатием через бесплатный Gemini API — `0%` квоты IDE) и переключает на другой профиль.
+- **Опциональный обратимый патч-русификатор Antigravity IDE:** перевод интерфейса и панелей Antigravity с автоматическим бэкапом `.antipod.bak`, откатом в 1 клик и `locale.json` (`ru`).
+
+</details>
+
 ---
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v1.6.1-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v2.0.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* В блоке **Антидетект-браузер (Local API)** выберите ваш браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.

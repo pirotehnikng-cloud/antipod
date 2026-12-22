@@ -54,6 +54,12 @@ pub struct AppConfig {
     pub auto_git_worktree: bool,
     #[serde(default = "default_true")]
     pub intercept_oauth: bool,
+    #[serde(default = "default_true")]
+    pub enable_mcp_memory: bool,
+    #[serde(default)]
+    pub enable_ru_patch: bool,
+    #[serde(default)]
+    pub gemini_api_key: Option<String>,
     #[serde(default)]
     pub antidetect_provider: AntidetectProvider,
     #[serde(default = "default_mostlogin_api_url")]
@@ -73,6 +79,9 @@ impl Default for AppConfig {
             share_dev_toolchains: true,
             auto_git_worktree: true,
             intercept_oauth: true,
+            enable_mcp_memory: true,
+            enable_ru_patch: false,
+            gemini_api_key: None,
             antidetect_provider: AntidetectProvider::MostLogin,
             mostlogin_api_url: default_mostlogin_api_url(),
             mostlogin_api_token: None,
@@ -206,6 +215,21 @@ pub fn save_mostlogin_settings(
 pub fn save_intercept_oauth(enabled: bool) -> Result<AppConfig, CoreError> {
     let mut cfg = load_config()?;
     cfg.intercept_oauth = enabled;
+    save_config(&cfg)?;
+    Ok(cfg)
+}
+
+pub fn save_assistant_settings(
+    enable_mcp_memory: bool,
+    enable_ru_patch: bool,
+    gemini_api_key: Option<String>,
+) -> Result<AppConfig, CoreError> {
+    let mut cfg = load_config()?;
+    cfg.enable_mcp_memory = enable_mcp_memory;
+    cfg.enable_ru_patch = enable_ru_patch;
+    cfg.gemini_api_key = gemini_api_key
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     save_config(&cfg)?;
     Ok(cfg)
 }

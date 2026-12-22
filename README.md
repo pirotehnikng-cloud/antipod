@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v160) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v200) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v1.6.0`)
+## ✨ Release Features (`v2.0.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -126,11 +126,22 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>7. Cross-Profile Search, Shared MCP Memory, Handoff &amp; Optional Russian Patch</b></summary>
+<br>
+
+- **Cross-Profile Chat & Artifact Search (SQLite FTS5):** Built-in `antipod_memory.db` indexes conversations and artifacts across all isolated profiles for instant search and 1-click window focus.
+- **Built-In MCP Memory Server (`antipod-memory`):** Lightweight Rust stdio MCP server (`AntiPod.exe --mcp-memory` / `antipod mcp-memory`) automatically registered in every profile's `mcp_config.json` (`memory_search`, `memory_save`, `memory_list`, `memory_delete`).
+- **Account Handoff (Relay):** When one account hits limits, click **Эстафета** to bundle the latest conversation artifacts and memory cards (with optional compression via your own free Gemini API key — `0%` IDE quota) and switch to another profile.
+- **Optional Reversible Russian IDE Patch:** Opt-in patcher for Antigravity IDE (`workbench.desktop.main.js` with automatic `.antipod.bak` backup and 1-click rollback) plus `locale.json` (`ru`) support.
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v1.6.1-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v2.0.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* In **Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

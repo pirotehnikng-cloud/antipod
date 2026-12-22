@@ -6,7 +6,9 @@ use crate::config::{load_state, save_state, AppConfig, LaunchMode, ProfileConfig
 use crate::discovery::resolve_antigravity_exe;
 use crate::isolation::{apply_isolation_env, prepare_profile_dirs};
 use crate::job::{kill_process_tree, make_managed_job, JobObject};
+use crate::mcp::sync_mcp_memory_config;
 use crate::oauth::apply_external_browser_setting;
+use crate::russian_patch::apply_profile_locale;
 use crate::theme::apply_titlebar_color;
 use crate::worktree::{git_repo_root, resolve_project_workspace};
 use crate::CoreError;
@@ -161,6 +163,14 @@ fn launch_profile_internal(
         None
     };
     apply_external_browser_setting(&paths.user_data, interceptor_exe.as_deref())?;
+
+    let mcp_exe = if cfg.enable_mcp_memory {
+        std::env::current_exe().ok()
+    } else {
+        None
+    };
+    sync_mcp_memory_config(&paths.home, mcp_exe.as_deref())?;
+    apply_profile_locale(&paths.user_data, cfg.enable_ru_patch)?;
 
     let mut cmd = Command::new(&exe);
     cmd.arg(format!("--user-data-dir={}", paths.user_data.display()));

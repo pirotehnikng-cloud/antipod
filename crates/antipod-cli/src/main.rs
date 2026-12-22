@@ -50,6 +50,8 @@ enum Commands {
     TestProxy { target: String },
     /// Остановить дерево процессов запущенного профиля
     Stop { name: String },
+    /// Запустить встроенный MCP-сервер памяти (stdio JSON-RPC)
+    McpMemory,
 }
 
 fn start_proxy_bridge(raw_proxy: Option<&str>) -> Result<Option<ProxyBridge>> {
@@ -77,6 +79,10 @@ fn wait_until_exit(pid: u32) {
 }
 
 fn main() -> Result<()> {
+    if std::env::args().any(|a| a == "--mcp-memory") {
+        antipod_core::run_mcp_memory_server()?;
+        return Ok(());
+    }
     let cli = Cli::parse();
 
     match cli.command {
@@ -251,6 +257,9 @@ fn main() -> Result<()> {
         Commands::Stop { name } => {
             stop_detached_by_name(&name)?;
             println!("[STOP] Профиль '{}' остановлен", name);
+        }
+        Commands::McpMemory => {
+            antipod_core::run_mcp_memory_server()?;
         }
     }
 

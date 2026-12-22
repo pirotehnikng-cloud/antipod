@@ -5,6 +5,16 @@
 
 ---
 
+## [v2.0.0] — 2026-12-23
+
+### Добавлено
+- **Поиск по чатам всех профилей (SQLite FTS5):** встроенная база `antipod_memory.db` индексирует диалоги и артефакты (`brain/*/task.md`, `implementation_plan.md`, `walkthrough.md`) по всем профилям в `AntiPodProfiles/`, с мгновенным поиском и переходом к нужному окну.
+- **Встроенный MCP-сервер памяти (`antipod-memory`):** лёгкий stdio JSON-RPC MCP-сервер на Rust (`antipod mcp-memory` / `AntiPod.exe --mcp-memory`), который автоматически прописывается в `mcp_config.json` каждого профиля и даёт агентам во всех аккаунтах инструменты `memory_search`, `memory_save`, `memory_list`, `memory_delete`.
+- **«Эстафета аккаунтов» (Handoff):** кнопка на карточке профиля собирает конспект последнего диалога и карточек памяти (с опциональным сжатием через бесплатный Gemini API, `0%` квоты IDE) для мгновенного переноса контекста в другой аккаунт.
+- **Опциональный патч-русификатор Antigravity IDE:** обратимый патч `workbench.desktop.main.js` (с резервной копией `.antipod.bak` и кнопкой отката) + настройка `locale.json` (`ru`) для перевода интерфейса и панелей Antigravity IDE.
+
+---
+
 ## [v1.6.1] — 2026-12-21
 
 ### Исправлено
@@ -102,6 +112,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.0.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.0.0
 [v1.6.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.6.1
 [v1.6.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.6.0
 [v1.5.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.5.1

@@ -72,6 +72,53 @@ interface SystemImportStats {
   copied_extensions: boolean;
 }
 
+interface IndexStats {
+  profiles_scanned: number;
+  documents_indexed: number;
+}
+
+interface ChatSearchHit {
+  profile_name: string;
+  conversation_id: string;
+  title: string;
+  snippet: string;
+  file_path: string;
+  updated_at: number;
+}
+
+interface MemoryCard {
+  id: number;
+  scope: string;
+  title: string;
+  content: string;
+  tags: string;
+  source_profile: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface HandoffBundle {
+  profile_name: string;
+  conversation_id: string | null;
+  prompt: string;
+  source_files: number;
+  memory_cards_used: number;
+}
+
+interface RussianPatchStatus {
+  supported: boolean;
+  patched: boolean;
+  has_backup: boolean;
+  target_path: string | null;
+}
+
+interface AssistantSettings {
+  enable_mcp_memory: boolean;
+  enable_ru_patch: boolean;
+  gemini_api_key: string | null;
+  ru_patch_status: RussianPatchStatus;
+}
+
 interface ProxyTestResult {
   ip: string;
   country: string;
@@ -125,10 +172,29 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("1.6.0");
+  const [appVersion, setAppVersion] = useState("2.0.0");
   const [showSystemImport, setShowSystemImport] = useState(false);
   const [sysImportName, setSysImportName] = useState("main");
   const [sysImportMode, setSysImportMode] = useState<LaunchMode>("ide");
+
+  const [showMemoryPanel, setShowMemoryPanel] = useState(false);
+  const [memoryTab, setMemoryTab] = useState<"search" | "cards" | "settings">("search");
+  const [chatQuery, setChatQuery] = useState("");
+  const [chatHits, setChatHits] = useState<ChatSearchHit[]>([]);
+  const [memoryCards, setMemoryCards] = useState<MemoryCard[]>([]);
+  const [memTitle, setMemTitle] = useState("");
+  const [memScope, setMemScope] = useState("global");
+  const [memTags, setMemTags] = useState("");
+  const [memContent, setMemContent] = useState("");
+
+  const [enableMcpMemory, setEnableMcpMemory] = useState(true);
+  const [enableRuPatch, setEnableRuPatch] = useState(false);
+  const [geminiApiKey, setGeminiApiKey] = useState("");
+  const [ruPatchStatus, setRuPatchStatus] = useState<RussianPatchStatus | null>(null);
+
+  const [handoffData, setHandoffData] = useState<HandoffBundle | null>(null);
+  const [handoffTargetProfile, setHandoffTargetProfile] = useState("");
+  const [handoffCompressing, setHandoffCompressing] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
@@ -191,6 +257,17 @@ export default function App() {
       .then((v) => setAppVersion(v))
       .catch(() => {});
     void (async () => {
+      try {
+        const aSettings = await invoke<AssistantSettings>(
+          "get_assistant_settings"
+        );
+        setEnableMcpMemory(aSettings.enable_mcp_memory);
+        setEnableRuPatch(aSettings.enable_ru_patch);
+        setGeminiApiKey(aSettings.gemini_api_key ?? "");
+        setRuPatchStatus(aSettings.ru_patch_status);
+      } catch {
+        // ignore
+      }
       try {
         const settings = await invoke<MostLoginSettings>(
           "get_mostlogin_settings"
@@ -586,6 +663,208 @@ export default function App() {
     }
   }
 
+  async function handleOpenMemoryPanel() {
+    const next = !showMemoryPanel;
+    setShowMemoryPanel(next);
+    if (next) {
+      try {
+        const [cards, hits] = await Promise.all([
+          invoke<MemoryCard[]>("list_memory_cards", { limit: 50 }),
+          invoke<ChatSearchHit[]>("search_memory_chats", {
+            query: chatQuery,
+            limit: 25,
+          }),
+        ]);
+        setMemoryCards(cards);
+        setChatHits(hits);
+      } catch (err) {
+        setStatusMsg(`Ошибка загрузки памяти: ${String(err)}`);
+      }
+    }
+  }
+
+  async function handleReindexChats() {
+    setBusy(true);
+    setStatusMsg("Индексируем диалоги и артефакты всех профилей...");
+    try {
+      const stats = await invoke<IndexStats>("reindex_memory_chats");
+      const hits = await invoke<ChatSearchHit[]>("search_memory_chats", {
+        query: chatQuery,
+        limit: 25,
+      });
+      setChatHits(hits);
+      setStatusMsg(
+        `Проиндексировано профилей: ${stats.profiles_scanned}, документов: ${stats.documents_indexed}`
+      );
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка индексации: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSearchChats(e?: FormEvent) {
+    if (e) e.preventDefault();
+    try {
+      const hits = await invoke<ChatSearchHit[]>("search_memory_chats", {
+        query: chatQuery,
+        limit: 25,
+      });
+      setChatHits(hits);
+    } catch (err) {
+      setStatusMsg(`Ошибка поиска: ${String(err)}`);
+    }
+  }
+
+  async function handleSaveMemoryCard(e: FormEvent) {
+    e.preventDefault();
+    if (!memTitle.trim() || !memContent.trim()) return;
+    try {
+      await invoke<number>("save_memory_card", {
+        scope: memScope.trim() || "global",
+        title: memTitle.trim(),
+        content: memContent.trim(),
+        tags: memTags.trim(),
+        sourceProfile: "gui",
+      });
+      setMemTitle("");
+      setMemTags("");
+      setMemContent("");
+      const cards = await invoke<MemoryCard[]>("list_memory_cards", {
+        limit: 50,
+      });
+      setMemoryCards(cards);
+      setStatusMsg("Карточка памяти сохранена");
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка сохранения памяти: ${String(err)}`);
+    }
+  }
+
+  async function handleDeleteMemoryCard(id: number) {
+    try {
+      await invoke("delete_memory_card", { id });
+      setMemoryCards((prev) => prev.filter((c) => c.id !== id));
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка удаления карточки: ${String(err)}`);
+    }
+  }
+
+  async function handleSaveAssistantSettings(
+    applyPatchNow: boolean,
+    overrideRu?: boolean
+  ) {
+    const nextRu = overrideRu !== undefined ? overrideRu : enableRuPatch;
+    setBusy(true);
+    try {
+      const res = await invoke<AssistantSettings>("save_assistant_config", {
+        enableMcpMemory,
+        enableRuPatch: nextRu,
+        geminiApiKey: geminiApiKey.trim() || null,
+        applyPatchNow,
+      });
+      setEnableMcpMemory(res.enable_mcp_memory);
+      setEnableRuPatch(res.enable_ru_patch);
+      setRuPatchStatus(res.ru_patch_status);
+      setStatusMsg(
+        applyPatchNow
+          ? res.enable_ru_patch
+            ? "Патч русификации Antigravity IDE применён (перезапустите IDE)"
+            : "Патч русификации откачен"
+          : "Настройки MCP-памяти и AI сохранены"
+      );
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка настроек AI/RU: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenHandoff(name: string) {
+    try {
+      const bundle = await invoke<HandoffBundle>("build_profile_handoff", {
+        name,
+      });
+      setHandoffData(bundle);
+      const other = profiles.find((p) => p.name !== name);
+      setHandoffTargetProfile(other ? other.name : "");
+    } catch (err) {
+      setStatusMsg(`Ошибка сборки эстафеты: ${String(err)}`);
+    }
+  }
+
+  async function handleCompressHandoffWithGemini() {
+    if (!handoffData || !geminiApiKey.trim()) return;
+    setHandoffCompressing(true);
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
+          geminiApiKey.trim()
+        )}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text:
+                      "Сделай максимально компактный, но точный конспект для переноса диалога на другой аккаунт IDE (сохрани ключевые файлы, принятые решения, ошибки и следующий шаг). Ответь на русском языке:\n\n" +
+                      handoffData.prompt,
+                  },
+                ],
+              },
+            ],
+          }),
+        }
+      );
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const json = (await resp.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+      };
+      const compressed =
+        json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? "";
+      if (!compressed) {
+        throw new Error("Пустой ответ от Gemini API");
+      }
+      setHandoffData({ ...handoffData, prompt: compressed });
+      setStatusMsg("Контекст сжат через Gemini API (0% квоты IDE)");
+    } catch (err) {
+      setStatusMsg(`Ошибка сжатия Gemini API: ${String(err)}`);
+    } finally {
+      setHandoffCompressing(false);
+    }
+  }
+
+  async function handleCopyHandoffAndSwitch() {
+    if (!handoffData) return;
+    try {
+      await navigator.clipboard.writeText(handoffData.prompt);
+      if (handoffTargetProfile) {
+        const target = profiles.find((p) => p.name === handoffTargetProfile);
+        if (target && target.pid !== null) {
+          await handleFocus(target.name);
+        } else if (target) {
+          await handleLaunch(target.name);
+        }
+        setStatusMsg(
+          `Контекст скопирован в буфер, переключено на "${handoffTargetProfile}" — вставьте через Ctrl+V в новый чат`
+        );
+      } else {
+        setStatusMsg("Контекст эстафеты скопирован в буфер обмена");
+      }
+      setHandoffData(null);
+    } catch (err) {
+      setStatusMsg(`Не удалось скопировать контекст: ${String(err)}`);
+    }
+  }
+
   async function handlePickFolder() {
     const selected = await open({ directory: true, multiple: false });
     if (typeof selected === "string") {
@@ -771,6 +1050,13 @@ export default function App() {
         </button>
         <button
           type="button"
+          className={showMemoryPanel ? "btn-primary" : ""}
+          onClick={handleOpenMemoryPanel}
+        >
+          Память и поиск
+        </button>
+        <button
+          type="button"
           className="btn-ghost"
           onClick={() => setShowLogs((prev) => !prev)}
         >
@@ -897,6 +1183,14 @@ export default function App() {
                     {isTestingThis ? "Проверка..." : "Тест прокси"}
                   </button>
                 )}
+                <button
+                  className="btn-ghost"
+                  onClick={() => handleOpenHandoff(p.name)}
+                  disabled={busy}
+                  title="Эстафета: перенести контекст этого профиля в другой аккаунт"
+                >
+                  Эстафета
+                </button>
                 <button
                   className="btn-ghost"
                   onClick={() => handleClearCache(p.name)}
@@ -1139,6 +1433,241 @@ export default function App() {
         </div>
       </form>
 
+      {showMemoryPanel && (
+        <section className="add-form">
+          <div className="log-head">
+            <h2>Память, поиск по чатам и русификация IDE</h2>
+            <div className="card-actions">
+              <button
+                type="button"
+                className={memoryTab === "search" ? "btn-primary" : ""}
+                onClick={() => setMemoryTab("search")}
+              >
+                Поиск по чатам
+              </button>
+              <button
+                type="button"
+                className={memoryTab === "cards" ? "btn-primary" : ""}
+                onClick={() => setMemoryTab("cards")}
+              >
+                Карточки памяти ({memoryCards.length})
+              </button>
+              <button
+                type="button"
+                className={memoryTab === "settings" ? "btn-primary" : ""}
+                onClick={() => setMemoryTab("settings")}
+              >
+                MCP и Русификация
+              </button>
+            </div>
+          </div>
+
+          {memoryTab === "search" && (
+            <div>
+              <form className="form-row" onSubmit={handleSearchChats}>
+                <input
+                  type="text"
+                  value={chatQuery}
+                  onChange={(e) => setChatQuery(e.target.value)}
+                  placeholder="Поиск по артефактам и задачам всех профилей (SQLite FTS5)..."
+                />
+                <button type="submit" className="btn-primary">
+                  Искать
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReindexChats}
+                  disabled={busy}
+                >
+                  Обновить индекс
+                </button>
+              </form>
+              <div className="log-list" style={{ marginTop: 10 }}>
+                {chatHits.length === 0 ? (
+                  <div>
+                    Ничего не найдено. Нажмите «Обновить индекс» для сканирования
+                    всех профилей.
+                  </div>
+                ) : (
+                  chatHits.map((hit, idx) => {
+                    const prof = profiles.find(
+                      (p) => p.name === hit.profile_name
+                    );
+                    return (
+                      <div key={idx} className="search-hit">
+                        <div>
+                          <strong>[{hit.profile_name}]</strong> {hit.title}
+                        </div>
+                        <div className="card-path">{hit.snippet}</div>
+                        <div className="card-actions" style={{ marginTop: 4 }}>
+                          {prof && prof.pid !== null ? (
+                            <button
+                              type="button"
+                              onClick={() => handleFocus(hit.profile_name)}
+                            >
+                              Фокус на {hit.profile_name}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleLaunch(hit.profile_name)}
+                            >
+                              Запустить {hit.profile_name}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => handleOpenHandoff(hit.profile_name)}
+                          >
+                            Эстафета
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {memoryTab === "cards" && (
+            <div>
+              <form onSubmit={handleSaveMemoryCard}>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={memTitle}
+                    onChange={(e) => setMemTitle(e.target.value)}
+                    placeholder="Заголовок правила/решения"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={memScope}
+                    onChange={(e) => setMemScope(e.target.value)}
+                    placeholder="Область (global или имя проекта)"
+                  />
+                  <input
+                    type="text"
+                    value={memTags}
+                    onChange={(e) => setMemTags(e.target.value)}
+                    placeholder="Теги (через запятую)"
+                  />
+                </div>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={memContent}
+                    onChange={(e) => setMemContent(e.target.value)}
+                    placeholder="Суть решения или правила для всех аккаунтов..."
+                    required
+                  />
+                  <button type="submit" className="btn-primary">
+                    Добавить карточку
+                  </button>
+                </div>
+              </form>
+              <div className="log-list" style={{ marginTop: 10 }}>
+                {memoryCards.length === 0 ? (
+                  <div>Карточек памяти пока нет.</div>
+                ) : (
+                  memoryCards.map((card) => (
+                    <div key={card.id} className="search-hit">
+                      <div>
+                        <strong>
+                          #{card.id} [{card.scope}] {card.title}
+                        </strong>{" "}
+                        <span className="card-path">
+                          (источник: {card.source_profile})
+                        </span>
+                      </div>
+                      <div>{card.content}</div>
+                      <div className="card-actions" style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={() => handleDeleteMemoryCard(card.id)}
+                        >
+                          Удалить
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {memoryTab === "settings" && (
+            <div>
+              <div className="form-row">
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={enableMcpMemory}
+                    onChange={(e) => setEnableMcpMemory(e.target.checked)}
+                  />
+                  <span>
+                    Встроенный MCP-сервер памяти (`antipod-memory` в
+                    mcp_config.json каждого профиля)
+                  </span>
+                </label>
+              </div>
+              <div className="form-row">
+                <input
+                  type="password"
+                  value={geminiApiKey}
+                  onChange={(e) => setGeminiApiKey(e.target.value)}
+                  placeholder="Gemini API Key (опц.) — для сжатия «Эстафеты» (0% квоты IDE)"
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => handleSaveAssistantSettings(false)}
+                  disabled={busy}
+                >
+                  Сохранить настройки
+                </button>
+              </div>
+              <div className="form-row">
+                <span className="card-sub">
+                  Патч русификации Antigravity IDE:{" "}
+                  <strong>
+                    {!ruPatchStatus?.supported
+                      ? "Antigravity IDE не найден"
+                      : ruPatchStatus.patched
+                      ? "Применён"
+                      : "Не применён"}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    setEnableRuPatch(true);
+                    void handleSaveAssistantSettings(true, true);
+                  }}
+                  disabled={busy || !ruPatchStatus?.supported}
+                >
+                  Применить патч RU
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnableRuPatch(false);
+                    void handleSaveAssistantSettings(true, false);
+                  }}
+                  disabled={busy || !ruPatchStatus?.patched}
+                >
+                  Откатить патч
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {showLogs && (
         <section className="log-panel">
           <div className="log-head">
@@ -1159,6 +1688,75 @@ export default function App() {
             )}
           </div>
         </section>
+      )}
+
+      {handoffData && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setHandoffData(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 640 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <h2>Эстафета контекста ({handoffData.profile_name})</h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setHandoffData(null)}
+                title="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+            <p className="modal-desc">
+              Собрано артефактов: {handoffData.source_files} · карточек памяти:{" "}
+              {handoffData.memory_cards_used}. Скопируйте конспект и вставьте в
+              новый чат другого аккаунта.
+            </p>
+            <textarea
+              className="handoff-textarea"
+              value={handoffData.prompt}
+              onChange={(e) =>
+                setHandoffData({ ...handoffData, prompt: e.target.value })
+              }
+            />
+            <div className="form-row" style={{ marginTop: 10 }}>
+              <select
+                value={handoffTargetProfile}
+                onChange={(e) => setHandoffTargetProfile(e.target.value)}
+              >
+                <option value="">-- Просто скопировать в буфер --</option>
+                {profiles
+                  .filter((p) => p.name !== handoffData.profile_name)
+                  .map((p) => (
+                    <option key={p.name} value={p.name}>
+                      Перейти в: {p.name} (
+                      {p.pid !== null ? "запущен" : "запустить"})
+                    </option>
+                  ))}
+              </select>
+              {geminiApiKey.trim() && (
+                <button
+                  type="button"
+                  onClick={handleCompressHandoffWithGemini}
+                  disabled={handoffCompressing}
+                >
+                  {handoffCompressing ? "Сжатие..." : "Сжать через Gemini"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleCopyHandoffAndSwitch}
+              >
+                Копировать и перейти
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showSystemImport && (

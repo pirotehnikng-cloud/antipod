@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.6.1"
+version = "2.0.0"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -20,6 +20,7 @@ anyhow = "1.0"
 directories = "6.0"
 clap = { version = "4.5", features = ["derive"] }
 sysinfo = "0.33"
+rusqlite = { version = "0.32", features = ["bundled"] }
 junction = "1.2"
 windows = { version = "0.58", features = [
     "Win32_Foundation",

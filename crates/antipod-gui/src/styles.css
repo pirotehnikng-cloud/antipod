@@ -483,3 +483,26 @@ button:disabled {
   flex-direction: column;
   gap: 4px;
 }
+
+.search-hit {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.search-hit:last-child {
+  border-bottom: none;
+}
+
+.handoff-textarea {
+  width: 100%;
+  min-height: 220px;
+  background: var(--panel-alt, #0d1117);
+  color: var(--text, #e6edf3);
+  border: 1px solid var(--border, #30363d);
+  border-radius: 8px;
+  padding: 10px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+  box-sizing: border-box;
+}

@@ -1,0 +1,666 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection};
+use serde::Serialize;
+
+use crate::config::app_data_dir;
+use crate::CoreError;
+
+const MEMORY_DB_FILE: &str = "antipod_memory.db";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IndexStats {
+    pub profiles_scanned: usize,
+    pub documents_indexed: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatSearchHit {
+    pub profile_name: String,
+    pub conversation_id: String,
+    pub title: String,
+    pub snippet: String,
+    pub file_path: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MemoryCard {
+    pub id: i64,
+    pub scope: String,
+    pub title: String,
+    pub content: String,
+    pub tags: String,
+    pub source_profile: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HandoffBundle {
+    pub profile_name: String,
+    pub conversation_id: Option<String>,
+    pub prompt: String,
+    pub source_files: usize,
+    pub memory_cards_used: usize,
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+pub fn memory_db_path() -> Result<PathBuf, CoreError> {
+    Ok(app_data_dir()?.join(MEMORY_DB_FILE))
+}
+
+fn open_db_at(path: &Path) -> Result<Connection, CoreError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let conn = Connection::open(path)
+        .map_err(|e| CoreError::Config(format!("Ошибка открытия SQLite {}: {e}", path.display())))?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| CoreError::Config(format!("Ошибка SQLite busy_timeout: {e}")))?;
+
+    conn.execute_batch(
+        r#"
+        PRAGMA journal_mode = WAL;
+        CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(
+            profile_name,
+            conversation_id,
+            title,
+            body,
+            file_path UNINDEXED,
+            updated_at UNINDEXED
+        );
+        CREATE TABLE IF NOT EXISTS memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope TEXT NOT NULL,
+            title TEXT NOT NULL,
+            content TEXT NOT NULL,
+            tags TEXT NOT NULL DEFAULT '',
+            source_profile TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+            title,
+            content,
+            tags,
+            scope UNINDEXED,
+            source_profile UNINDEXED,
+            content='memories',
+            content_rowid='id'
+        );
+        CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts(rowid, title, content, tags, scope, source_profile)
+            VALUES (new.id, new.title, new.content, new.tags, new.scope, new.source_profile);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, title, content, tags, scope, source_profile)
+            VALUES ('delete', old.id, old.title, old.content, old.tags, old.scope, old.source_profile);
+        END;
+        CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, title, content, tags, scope, source_profile)
+            VALUES ('delete', old.id, old.title, old.content, old.tags, old.scope, old.source_profile);
+            INSERT INTO memories_fts(rowid, title, content, tags, scope, source_profile)
+            VALUES (new.id, new.title, new.content, new.tags, new.scope, new.source_profile);
+        END;
+        "#,
+    )
+    .map_err(|e| CoreError::Config(format!("Ошибка инициализации схемы SQLite: {e}")))?;
+
+    Ok(conn)
+}
+
+fn open_db() -> Result<Connection, CoreError> {
+    let path = memory_db_path()?;
+    open_db_at(&path)
+}
+
+fn sanitize_fts_query(raw: &str) -> String {
+    let tokens: Vec<String> = raw
+        .split_whitespace()
+        .filter_map(|w| {
+            let cleaned: String = w
+                .chars()
+                .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .collect();
+            let trimmed = cleaned.trim_matches('-');
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(format!("\"{trimmed}\"*"))
+            }
+        })
+        .collect();
+    tokens.join(" ")
+}
+
+fn extract_title_from_md(text: &str, fallback: &str) -> String {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if let Some(h) = trimmed.strip_prefix("# ") {
+            let t = h.trim();
+            if !t.is_empty() {
+                return t.chars().take(100).collect();
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+fn collect_brain_markdown_files(
+    brain_dir: &Path,
+    profile_name: &str,
+    out: &mut Vec<(String, String, String, String, String, i64)>,
+) {
+    let Ok(convs) = fs::read_dir(brain_dir) else {
+        return;
+    };
+    for conv in convs.flatten() {
+        let conv_path = conv.path();
+        if !conv_path.is_dir() {
+            continue;
+        }
+        let conv_id = conv.file_name().to_string_lossy().to_string();
+        if conv_id.starts_with('.') {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&conv_path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext != "md" && ext != "txt" {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() > 512 * 1024 {
+                continue;
+            }
+            let Ok(body) = fs::read_to_string(&p) else {
+                continue;
+            };
+            let trimmed = body.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let fname = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("note.md");
+            let title = extract_title_from_md(trimmed, fname);
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            out.push((
+                profile_name.to_string(),
+                conv_id.clone(),
+                title,
+                trimmed.chars().take(24_000).collect(),
+                p.to_string_lossy().to_string(),
+                mtime,
+            ));
+        }
+    }
+}
+
+pub fn reindex_profile_chats(profiles_root: &Path) -> Result<IndexStats, CoreError> {
+    let path = memory_db_path()?;
+    reindex_profile_chats_at(profiles_root, &path)
+}
+
+pub fn reindex_profile_chats_at(
+    profiles_root: &Path,
+    db_path: &Path,
+) -> Result<IndexStats, CoreError> {
+    let mut rows = Vec::new();
+    let mut profiles_scanned = 0usize;
+
+    if let Ok(entries) = fs::read_dir(profiles_root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let profile_name = entry.file_name().to_string_lossy().to_string();
+            if profile_name.starts_with('_') {
+                continue;
+            }
+            profiles_scanned += 1;
+            let brain_dir = p
+                .join("home")
+                .join(".gemini")
+                .join("antigravity")
+                .join("brain");
+            if brain_dir.exists() {
+                collect_brain_markdown_files(&brain_dir, &profile_name, &mut rows);
+            }
+        }
+    }
+
+    let mut conn = open_db_at(db_path)?;
+    let tx = conn
+        .transaction()
+        .map_err(|e| CoreError::Config(format!("Ошибка транзакции SQLite: {e}")))?;
+    tx.execute("DELETE FROM chat_fts", [])
+        .map_err(|e| CoreError::Config(format!("Ошибка очистки chat_fts: {e}")))?;
+
+    {
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO chat_fts (profile_name, conversation_id, title, body, file_path, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .map_err(|e| CoreError::Config(format!("Ошибка prepare chat_fts: {e}")))?;
+        for (prof, conv_id, title, body, file_path, updated_at) in &rows {
+            stmt.execute(params![prof, conv_id, title, body, file_path, updated_at])
+                .map_err(|e| CoreError::Config(format!("Ошибка вставки в chat_fts: {e}")))?;
+        }
+    }
+
+    tx.commit()
+        .map_err(|e| CoreError::Config(format!("Ошибка commit chat_fts: {e}")))?;
+
+    Ok(IndexStats {
+        profiles_scanned,
+        documents_indexed: rows.len(),
+    })
+}
+
+pub fn search_chats(query: &str, limit: usize) -> Result<Vec<ChatSearchHit>, CoreError> {
+    let path = memory_db_path()?;
+    search_chats_at(query, limit, &path)
+}
+
+pub fn search_chats_at(
+    query: &str,
+    limit: usize,
+    db_path: &Path,
+) -> Result<Vec<ChatSearchHit>, CoreError> {
+    let conn = open_db_at(db_path)?;
+    let limit_i64 = limit.clamp(1, 100) as i64;
+    let fts_q = sanitize_fts_query(query);
+
+    let mut hits = Vec::new();
+    if fts_q.is_empty() {
+        let mut stmt = conn
+            .prepare(
+                "SELECT profile_name, conversation_id, title, substr(body, 1, 220), file_path, updated_at FROM chat_fts ORDER BY updated_at DESC LIMIT ?1",
+            )
+            .map_err(|e| CoreError::Config(format!("Ошибка запроса chat_fts: {e}")))?;
+        let rows = stmt
+            .query_map(params![limit_i64], |r| {
+                Ok(ChatSearchHit {
+                    profile_name: r.get(0)?,
+                    conversation_id: r.get(1)?,
+                    title: r.get(2)?,
+                    snippet: r.get::<_, String>(3)?.replace('\n', " "),
+                    file_path: r.get(4)?,
+                    updated_at: r.get(5)?,
+                })
+            })
+            .map_err(|e| CoreError::Config(format!("Ошибка чтения chat_fts: {e}")))?;
+        for row in rows.flatten() {
+            hits.push(row);
+        }
+        return Ok(hits);
+    }
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT profile_name, conversation_id, title, snippet(chat_fts, 3, '[', ']', '...', 24), file_path, updated_at FROM chat_fts WHERE chat_fts MATCH ?1 ORDER BY bm25(chat_fts) LIMIT ?2",
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка FTS5 поиска: {e}")))?;
+    let rows = stmt
+        .query_map(params![fts_q, limit_i64], |r| {
+            Ok(ChatSearchHit {
+                profile_name: r.get(0)?,
+                conversation_id: r.get(1)?,
+                title: r.get(2)?,
+                snippet: r.get::<_, String>(3)?.replace('\n', " "),
+                file_path: r.get(4)?,
+                updated_at: r.get(5)?,
+            })
+        })
+        .map_err(|e| CoreError::Config(format!("Ошибка чтения FTS5: {e}")))?;
+
+    for row in rows.flatten() {
+        hits.push(row);
+    }
+    Ok(hits)
+}
+
+pub fn save_memory(
+    scope: &str,
+    title: &str,
+    content: &str,
+    tags: &str,
+    source_profile: &str,
+) -> Result<i64, CoreError> {
+    let path = memory_db_path()?;
+    save_memory_at(scope, title, content, tags, source_profile, &path)
+}
+
+pub fn save_memory_at(
+    scope: &str,
+    title: &str,
+    content: &str,
+    tags: &str,
+    source_profile: &str,
+    db_path: &Path,
+) -> Result<i64, CoreError> {
+    let clean_title = title.trim();
+    let clean_content = content.trim();
+    if clean_title.is_empty() || clean_content.is_empty() {
+        return Err(CoreError::Config(
+            "Заголовок и содержимое карточки памяти не могут быть пустыми".to_string(),
+        ));
+    }
+    let clean_scope = {
+        let s = scope.trim();
+        if s.is_empty() {
+            "global"
+        } else {
+            s
+        }
+    };
+    let ts = now_unix();
+    let conn = open_db_at(db_path)?;
+    conn.execute(
+        "INSERT INTO memories (scope, title, content, tags, source_profile, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            clean_scope,
+            clean_title,
+            clean_content,
+            tags.trim(),
+            source_profile.trim(),
+            ts,
+            ts
+        ],
+    )
+    .map_err(|e| CoreError::Config(format!("Ошибка сохранения памяти: {e}")))?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn list_memories(limit: usize) -> Result<Vec<MemoryCard>, CoreError> {
+    let path = memory_db_path()?;
+    list_memories_at(limit, &path)
+}
+
+pub fn list_memories_at(limit: usize, db_path: &Path) -> Result<Vec<MemoryCard>, CoreError> {
+    let conn = open_db_at(db_path)?;
+    let limit_i64 = limit.clamp(1, 200) as i64;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, scope, title, content, tags, source_profile, created_at, updated_at FROM memories ORDER BY updated_at DESC, id DESC LIMIT ?1",
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка списка памяти: {e}")))?;
+    let rows = stmt
+        .query_map(params![limit_i64], |r| {
+            Ok(MemoryCard {
+                id: r.get(0)?,
+                scope: r.get(1)?,
+                title: r.get(2)?,
+                content: r.get(3)?,
+                tags: r.get(4)?,
+                source_profile: r.get(5)?,
+                created_at: r.get(6)?,
+                updated_at: r.get(7)?,
+            })
+        })
+        .map_err(|e| CoreError::Config(format!("Ошибка чтения памяти: {e}")))?;
+
+    Ok(rows.flatten().collect())
+}
+
+pub fn search_memories(
+    query: &str,
+    scope: Option<&str>,
+    limit: usize,
+) -> Result<Vec<MemoryCard>, CoreError> {
+    let path = memory_db_path()?;
+    search_memories_at(query, scope, limit, &path)
+}
+
+pub fn search_memories_at(
+    query: &str,
+    scope: Option<&str>,
+    limit: usize,
+    db_path: &Path,
+) -> Result<Vec<MemoryCard>, CoreError> {
+    let fts_q = sanitize_fts_query(query);
+    if fts_q.is_empty() {
+        let all = list_memories_at(limit, db_path)?;
+        return Ok(match scope.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(sc) => all.into_iter().filter(|m| m.scope == sc || m.scope == "global").collect(),
+            None => all,
+        });
+    }
+
+    let conn = open_db_at(db_path)?;
+    let limit_i64 = limit.clamp(1, 100) as i64;
+    let scope_filter = scope.map(str::trim).filter(|s| !s.is_empty());
+
+    let mut out = Vec::new();
+    let mut stmt = conn
+        .prepare(
+            "SELECT m.id, m.scope, m.title, m.content, m.tags, m.source_profile, m.created_at, m.updated_at \
+             FROM memories_fts f JOIN memories m ON m.id = f.rowid \
+             WHERE memories_fts MATCH ?1 ORDER BY bm25(memories_fts) LIMIT ?2",
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка поиска в памяти: {e}")))?;
+    let rows = stmt
+        .query_map(params![fts_q, limit_i64], |r| {
+            Ok(MemoryCard {
+                id: r.get(0)?,
+                scope: r.get(1)?,
+                title: r.get(2)?,
+                content: r.get(3)?,
+                tags: r.get(4)?,
+                source_profile: r.get(5)?,
+                created_at: r.get(6)?,
+                updated_at: r.get(7)?,
+            })
+        })
+        .map_err(|e| CoreError::Config(format!("Ошибка чтения поиска памяти: {e}")))?;
+
+    for card in rows.flatten() {
+        if let Some(sc) = scope_filter {
+            if card.scope != sc && card.scope != "global" {
+                continue;
+            }
+        }
+        out.push(card);
+    }
+    Ok(out)
+}
+
+pub fn delete_memory(id: i64) -> Result<(), CoreError> {
+    let conn = open_db()?;
+    conn.execute("DELETE FROM memories WHERE id = ?1", params![id])
+        .map_err(|e| CoreError::Config(format!("Ошибка удаления карточки памяти: {e}")))?;
+    Ok(())
+}
+
+pub fn build_handoff_bundle(
+    profiles_root: &Path,
+    profile_name: &str,
+) -> Result<HandoffBundle, CoreError> {
+    let brain_dir = profiles_root
+        .join(profile_name)
+        .join("home")
+        .join(".gemini")
+        .join("antigravity")
+        .join("brain");
+
+    let mut conv_dirs: Vec<(i64, String, PathBuf)> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&brain_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let conv_id = entry.file_name().to_string_lossy().to_string();
+            if conv_id.starts_with('.') {
+                continue;
+            }
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            conv_dirs.push((mtime, conv_id, p));
+        }
+    }
+    conv_dirs.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let mut sections = Vec::new();
+    let mut latest_conv_id = None;
+    let mut source_files = 0usize;
+
+    if let Some((_, conv_id, conv_path)) = conv_dirs.first() {
+        latest_conv_id = Some(conv_id.clone());
+        let mut files: Vec<(String, String)> = Vec::new();
+        if let Ok(entries) = fs::read_dir(conv_path) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if !p.is_file() {
+                    continue;
+                }
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if ext != "md" {
+                    continue;
+                }
+                if let Ok(text) = fs::read_to_string(&p) {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        let fname = entry.file_name().to_string_lossy().to_string();
+                        let excerpt: String = trimmed.chars().take(3000).collect();
+                        files.push((fname, excerpt));
+                    }
+                }
+            }
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+        source_files = files.len();
+        for (fname, excerpt) in files {
+            sections.push(format!("### Артефакт `{fname}`\n{excerpt}"));
+        }
+    }
+
+    let memories = list_memories(10).unwrap_or_default();
+    let relevant_memories: Vec<&MemoryCard> = memories
+        .iter()
+        .filter(|m| m.scope == "global" || m.source_profile == profile_name || m.scope == profile_name)
+        .take(6)
+        .collect();
+    let memory_cards_used = relevant_memories.len();
+
+    if !relevant_memories.is_empty() {
+        let mut mem_lines = Vec::new();
+        for m in relevant_memories {
+            mem_lines.push(format!("- **[{}] {}**: {}", m.scope, m.title, m.content));
+        }
+        sections.push(format!("### Закреплённые карточки памяти\n{}", mem_lines.join("\n")));
+    }
+
+    let prompt = if sections.is_empty() {
+        format!(
+            "Продолжаем работу из профиля `{profile_name}`.\nАктивных артефактов и карточек памяти не найдено — опишите текущую задачу или сохраните карточку памяти через MCP."
+        )
+    } else {
+        format!(
+            "# Эстафета контекста (из профиля `{profile_name}`)\n\nПродолжи работу с места остановки. Ниже актуальные артефакты последнего диалога{} и ключевые правила проекта:\n\n{}",
+            latest_conv_id
+                .as_deref()
+                .map(|id| format!(" (`{id}`)"))
+                .unwrap_or_default(),
+            sections.join("\n\n")
+        )
+    };
+
+    Ok(HandoffBundle {
+        profile_name: profile_name.to_string(),
+        conversation_id: latest_conv_id,
+        prompt,
+        source_files,
+        memory_cards_used,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fts5_memory_and_chat_roundtrip() {
+        let base = std::env::temp_dir().join(format!("antipod_mem_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let db_path = base.join("mem.db");
+
+        let id = save_memory_at(
+            "global",
+            "Правило прокси",
+            "Всегда использовать SOCKS5 мост для аккаунта work",
+            "proxy,work",
+            "work",
+            &db_path,
+        )
+        .expect("save memory");
+        assert!(id > 0);
+
+        let hits = search_memories_at("SOCKS5", Some("work"), 10, &db_path).expect("search memory");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Правило прокси");
+
+        let profiles_root = base.join("AntiPodProfiles");
+        let conv_dir = profiles_root
+            .join("personal")
+            .join("home")
+            .join(".gemini")
+            .join("antigravity")
+            .join("brain")
+            .join("conv-1");
+        fs::create_dir_all(&conv_dir).expect("conv dir");
+        fs::write(
+            conv_dir.join("task.md"),
+            "# Fix Tray Icon\nEnsure Shell_NotifyIconW receives a valid icon.",
+        )
+        .expect("write md");
+
+        let stats = reindex_profile_chats_at(&profiles_root, &db_path).expect("reindex");
+        assert_eq!(stats.profiles_scanned, 1);
+        assert_eq!(stats.documents_indexed, 1);
+
+        let chat_hits = search_chats_at("Shell_NotifyIconW", 10, &db_path).expect("search chats");
+        assert_eq!(chat_hits.len(), 1);
+        assert_eq!(chat_hits[0].profile_name, "personal");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

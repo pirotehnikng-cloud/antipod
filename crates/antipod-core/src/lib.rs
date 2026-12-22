@@ -5,10 +5,13 @@ pub mod discovery;
 pub mod isolation;
 pub mod job;
 pub mod launcher;
+pub mod mcp;
+pub mod memory;
 pub mod metrics;
 pub mod mostlogin;
 pub mod oauth;
 pub mod proxy;
+pub mod russian_patch;
 pub mod theme;
 pub mod worktree;
 
@@ -24,11 +27,20 @@ pub use antidetect::{
 };
 pub use config::{
     app_data_dir, config_path, export_config_to, import_config_from, load_config, remove_profile,
-    save_antidetect_settings, save_config, save_intercept_oauth, save_mostlogin_settings,
-    set_mostlogin_cdp_port, update_or_rename_profile, upsert_profile, AppConfig, LaunchMode,
-    ProfileConfig,
+    save_antidetect_settings, save_assistant_settings, save_config, save_intercept_oauth,
+    save_mostlogin_settings, set_mostlogin_cdp_port, update_or_rename_profile, upsert_profile,
+    AppConfig, LaunchMode, ProfileConfig,
 };
 pub use isolation::{clear_profile_cache, import_system_account, SystemImportStats};
+pub use mcp::{run_mcp_memory_server, sync_mcp_memory_config};
+pub use memory::{
+    build_handoff_bundle, delete_memory, list_memories, reindex_profile_chats, save_memory,
+    search_chats, search_memories, ChatSearchHit, HandoffBundle, IndexStats, MemoryCard,
+};
+pub use russian_patch::{
+    apply_profile_locale, apply_russian_patch, remove_russian_patch, russian_patch_status,
+    RussianPatchStatus,
+};
 pub use job::focus_process_window;
 pub use launcher::{
     launch_by_name, launch_by_name_with_proxy, launch_detached, launch_detached_with_proxy,

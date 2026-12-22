@@ -1,0 +1,280 @@
+use std::env;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+
+use serde_json::{json, Map, Value};
+
+use crate::memory::{delete_memory, list_memories, save_memory, search_chats, search_memories};
+use crate::CoreError;
+
+pub fn sync_mcp_memory_config(
+    profile_home: &Path,
+    server_exe: Option<&Path>,
+) -> Result<(), CoreError> {
+    let agy_dir = profile_home.join(".gemini").join("antigravity");
+    fs::create_dir_all(&agy_dir)?;
+    let cfg_path = agy_dir.join("mcp_config.json");
+
+    let mut root: Value = if cfg_path.exists() {
+        let raw = fs::read_to_string(&cfg_path)?;
+        serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(Map::new()))
+    } else {
+        Value::Object(Map::new())
+    };
+
+    if !root.is_object() {
+        root = Value::Object(Map::new());
+    }
+
+    let obj = root.as_object_mut().expect("object");
+    if !obj.get("mcpServers").is_some_and(Value::is_object) {
+        obj.insert("mcpServers".to_string(), Value::Object(Map::new()));
+    }
+
+    if let Some(servers) = obj.get_mut("mcpServers").and_then(Value::as_object_mut) {
+        if let Some(exe) = server_exe {
+            let cleaned = exe
+                .to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .to_string();
+            servers.insert(
+                "antipod-memory".to_string(),
+                json!({
+                    "command": cleaned,
+                    "args": ["--mcp-memory"]
+                }),
+            );
+        } else {
+            servers.remove("antipod-memory");
+        }
+    }
+
+    let formatted = serde_json::to_string_pretty(&root)?;
+    fs::write(cfg_path, formatted)?;
+    Ok(())
+}
+
+pub fn run_mcp_memory_server() -> Result<(), CoreError> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for line_res in stdin.lock().lines() {
+        let line = match line_res {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+
+        let id = req.get("id").cloned();
+        let method = req.get("method").and_then(Value::as_str).unwrap_or("");
+        let params = req.get("params").cloned().unwrap_or(Value::Null);
+
+        let Some(req_id) = id else {
+            // JSON-RPC notification (e.g. notifications/initialized) — no reply expected
+            continue;
+        };
+
+        let resp = match method {
+            "initialize" => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": { "tools": {} },
+                    "serverInfo": {
+                        "name": "antipod-memory",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }
+            }),
+            "ping" => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {}
+            }),
+            "tools/list" => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "tools": tool_definitions()
+                }
+            }),
+            "tools/call" => {
+                let tool_name = params.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                let result = handle_tool_call(tool_name, &args);
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": result
+                })
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": -32601,
+                    "message": format!("Method not found: {method}")
+                }
+            }),
+        };
+
+        let serialized = serde_json::to_string(&resp)?;
+        writeln!(out, "{serialized}")?;
+        out.flush()?;
+    }
+
+    Ok(())
+}
+
+fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "memory_search",
+            "description": "Search shared AntiPod memory cards and indexed chat artifacts across all isolated Antigravity profiles.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search keywords" },
+                    "scope": { "type": "string", "description": "Optional scope filter (e.g. global or profile/project name)" },
+                    "limit": { "type": "integer", "description": "Max results (default 10)" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "memory_save",
+            "description": "Save an important decision, architectural rule, or project note into AntiPod shared SQLite memory so all accounts can access it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Short title" },
+                    "content": { "type": "string", "description": "Detailed rule or decision" },
+                    "scope": { "type": "string", "description": "Scope: 'global' (default) or project/profile name" },
+                    "tags": { "type": "string", "description": "Comma-separated tags" }
+                },
+                "required": ["title", "content"]
+            }
+        },
+        {
+            "name": "memory_list",
+            "description": "List recent memory cards saved in AntiPod shared memory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "limit": { "type": "integer", "description": "Max cards (default 20)" }
+                }
+            }
+        },
+        {
+            "name": "memory_delete",
+            "description": "Delete a memory card by numeric ID.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Card ID" }
+                },
+                "required": ["id"]
+            }
+        }
+    ])
+}
+
+fn handle_tool_call(name: &str, args: &Value) -> Value {
+    let profile_env = env::var("ANTIPOD_PROFILE").unwrap_or_else(|_| "unknown".to_string());
+
+    let res: Result<String, CoreError> = match name {
+        "memory_search" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let scope = args.get("scope").and_then(Value::as_str);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or(10);
+
+            let mem_hits = search_memories(query, scope, limit)?;
+            let chat_hits = search_chats(query, limit)?;
+            Ok(serde_json::to_string_pretty(&json!({
+                "memories": mem_hits,
+                "chat_artifacts": chat_hits
+            }))?)
+        }
+        "memory_save" => {
+            let title = args.get("title").and_then(Value::as_str).unwrap_or("");
+            let content = args.get("content").and_then(Value::as_str).unwrap_or("");
+            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("global");
+            let tags = args.get("tags").and_then(Value::as_str).unwrap_or("");
+            let id = save_memory(scope, title, content, tags, &profile_env)?;
+            Ok(format!("Saved memory card #{id} (scope={scope}, source={profile_env})"))
+        }
+        "memory_list" => {
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or(20);
+            let cards = list_memories(limit)?;
+            Ok(serde_json::to_string_pretty(&cards)?)
+        }
+        "memory_delete" => {
+            let id = args
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| CoreError::Config("Missing integer 'id'".to_string()))?;
+            delete_memory(id)?;
+            Ok(format!("Deleted memory card #{id}"))
+        }
+        _ => Err(CoreError::Config(format!("Unknown tool: {name}"))),
+    };
+
+    match res {
+        Ok(text) => json!({
+            "content": [{ "type": "text", "text": text }]
+        }),
+        Err(err) => json!({
+            "isError": true,
+            "content": [{ "type": "text", "text": err.to_string() }]
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syncs_mcp_memory_without_clobbering_other_servers() {
+        let dir = env::temp_dir().join(format!("antipod_mcp_cfg_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let agy = dir.join(".gemini").join("antigravity");
+        fs::create_dir_all(&agy).expect("mkdir");
+        fs::write(
+            agy.join("mcp_config.json"),
+            r#"{"mcpServers":{"supabase_mcp":{"command":"npx"}}}"#,
+        )
+        .expect("write");
+
+        let exe = Path::new(r"C:\AntiPod\AntiPod.exe");
+        sync_mcp_memory_config(&dir, Some(exe)).expect("add mcp");
+        let raw = fs::read_to_string(agy.join("mcp_config.json")).expect("read");
+        assert!(raw.contains("supabase_mcp"));
+        assert!(raw.contains("antipod-memory"));
+        assert!(raw.contains("--mcp-memory"));
+
+        sync_mcp_memory_config(&dir, None).expect("remove mcp");
+        let raw2 = fs::read_to_string(agy.join("mcp_config.json")).expect("read2");
+        assert!(raw2.contains("supabase_mcp"));
+        assert!(!raw2.contains("antipod-memory"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
