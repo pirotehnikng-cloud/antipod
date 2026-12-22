@@ -5,6 +5,13 @@
 
 ---
 
+## [v2.3.0] — 2026-12-23
+
+### Добавлено и улучшено
+- **Полная русификация настроек, моделей и квот:** при нажатии **Применить патч RU** AntiPod теперь автоматически устанавливает официальный языковой пакет `ms-ceintl.vscode-language-pack-ru` (переводящий все стандартные настройки и меню VS Code/IDE), а [ru_patch.js](crates/antipod-core/src/ru_patch.js) расширен словарём настроек Antigravity, моделей (`(High)`, `(Medium)`, `(Low)`, `(Thinking)`, `(Fast)`), квот, политик терминала и лимитов до 400 символов.
+
+---
+
 ## [v2.2.0] — 2026-12-23
 
 ### Изменено
@@ -134,6 +141,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.3.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.3.0
 [v2.2.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.2.0
 [v2.1.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.1
 [v2.1.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.0

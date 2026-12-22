@@ -431,6 +431,32 @@ pub fn apply_profile_locale(user_data_dir: &Path, enable_ru: bool) -> Result<(),
     Ok(())
 }
 
+/// Устанавливает официальный языковой пакет VS Code (ms-ceintl.vscode-language-pack-ru)
+/// в общую папку расширений, чтобы перевести все стандартные меню и настройки IDE.
+pub fn install_vscode_ru_language_pack(
+    custom_exe: Option<&PathBuf>,
+    extensions_dir: &Path,
+) -> bool {
+    let Ok(exe) = resolve_antigravity_exe(LaunchMode::Ide, custom_exe)
+        .or_else(|_| resolve_antigravity_exe(LaunchMode::App, custom_exe))
+    else {
+        return false;
+    };
+    let _ = fs::create_dir_all(extensions_dir);
+
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg(format!("--extensions-dir={}", extensions_dir.display()))
+        .args(["--install-extension", "ms-ceintl.vscode-language-pack-ru"]);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    cmd.output().is_ok_and(|o| o.status.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

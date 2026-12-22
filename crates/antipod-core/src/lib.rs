@@ -38,8 +38,8 @@ pub use memory::{
     search_chats, search_memories, ChatSearchHit, HandoffBundle, IndexStats, MemoryCard,
 };
 pub use russian_patch::{
-    apply_profile_locale, apply_russian_patch, remove_russian_patch, russian_patch_status,
-    RussianPatchStatus,
+    apply_profile_locale, apply_russian_patch, install_vscode_ru_language_pack,
+    remove_russian_patch, russian_patch_status, RussianPatchStatus,
 };
 pub use job::focus_process_window;
 pub use launcher::{

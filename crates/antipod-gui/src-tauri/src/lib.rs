@@ -842,7 +842,7 @@ fn get_assistant_settings() -> Result<AssistantSettings, String> {
 }
 
 #[tauri::command]
-fn save_assistant_config(
+async fn save_assistant_config(
     enable_mcp_memory: bool,
     enable_ru_patch: bool,
     gemini_api_key: Option<String>,
@@ -858,9 +858,27 @@ fn save_assistant_config(
 
     let ru_patch_status = if apply_patch_now {
         if enable_ru_patch {
-            let st = antipod_core::apply_russian_patch(cfg.exe_path.as_ref())
-                .map_err(|e| e.to_string())?;
-            append_log(&state, "Применён опциональный патч русификации Antigravity IDE");
+            let exe_clone = cfg.exe_path.clone();
+            let ext_dir = cfg.profiles_root.join("_shared-extensions");
+            let (st, pack_ok) = tauri::async_runtime::spawn_blocking(move || {
+                let st = antipod_core::apply_russian_patch(exe_clone.as_ref());
+                let pack_ok = antipod_core::install_vscode_ru_language_pack(
+                    exe_clone.as_ref(),
+                    &ext_dir,
+                );
+                (st, pack_ok)
+            })
+            .await
+            .map_err(|e| format!("Ошибка потока русификации: {e}"))?;
+            let st = st.map_err(|e| e.to_string())?;
+            append_log(
+                &state,
+                if pack_ok {
+                    "Применён патч русификации Antigravity IDE + установлен пакет ms-ceintl.vscode-language-pack-ru"
+                } else {
+                    "Применён патч русификации Antigravity IDE (языковой пакет VS Code не удалось скачать)"
+                },
+            );
             st
         } else {
             let st = antipod_core::remove_russian_patch(cfg.exe_path.as_ref())
