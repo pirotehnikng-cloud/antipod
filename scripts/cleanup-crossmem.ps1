@@ -11,6 +11,23 @@ $ErrorActionPreference = "SilentlyContinue"
 
 Write-Host "=== Очистка antigravity-features-v2 и crossmem ===" -ForegroundColor Cyan
 
+# 0. Если установлен официальный деинсталлятор antigravity-features-v2 — запускаем откат app.asar
+$uninstaller = Join-Path $env:USERPROFILE ".antigravity-features-v2\uninstaller.cjs"
+if ((Test-Path $uninstaller) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+  Write-Host "Запускаю откат патча antigravity-features-v2..." -ForegroundColor Cyan
+  node $uninstaller --cli
+  Start-Sleep -Seconds 2
+} else {
+  $resDir = Join-Path $env:LOCALAPPDATA "Programs\Antigravity\resources"
+  $bak = Join-Path $resDir "app.asar.bak"
+  $asar = Join-Path $resDir "app.asar"
+  if ((Test-Path $bak) -and (Test-Path $asar)) {
+    Copy-Item $bak $asar -Force
+    Remove-Item $bak -Force
+    Write-Host "Восстановлен заводской app.asar из app.asar.bak" -ForegroundColor Yellow
+  }
+}
+
 # 1. Остановить фоновые процессы node.exe, связанные с crossmem / antigravity-features-v2
 $procs = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" | Where-Object {
   $_.CommandLine -match "crossmem|antigravity-features"
