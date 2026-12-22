@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
+type UiLayout = "grid" | "sidebar" | "table";
+type SidebarSection = "profiles" | "memory" | "antidetect" | "form" | "logs";
 type AntidetectProvider =
   | "mostlogin"
   | "adspower"
@@ -172,7 +174,14 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("2.0.0");
+  const [appVersion, setAppVersion] = useState("2.1.0");
+  const [uiLayout, setUiLayout] = useState<UiLayout>(() => {
+    const saved = localStorage.getItem("antipod_ui_layout");
+    return saved === "sidebar" || saved === "table" ? saved : "grid";
+  });
+  const [sidebarSection, setSidebarSection] =
+    useState<SidebarSection>("profiles");
+  const [profileFilter, setProfileFilter] = useState("");
   const [showSystemImport, setShowSystemImport] = useState(false);
   const [sysImportName, setSysImportName] = useState("main");
   const [sysImportMode, setSysImportMode] = useState<LaunchMode>("ide");
@@ -540,6 +549,7 @@ export default function App() {
 
   function handleDuplicateProfile(p: ProfileStatus) {
     setEditingOriginalName(null);
+    if (uiLayout === "sidebar") setSidebarSection("form");
     setNewName(`${p.name}-copy`);
     setNewMode(p.mode);
     setNewColor(p.titlebar_color);
@@ -556,6 +566,7 @@ export default function App() {
 
   function handleEditProfile(p: ProfileStatus) {
     setEditingOriginalName(p.name);
+    if (uiLayout === "sidebar") setSidebarSection("form");
     setNewName(p.name);
     setNewMode(p.mode);
     setNewColor(p.titlebar_color);
@@ -663,8 +674,16 @@ export default function App() {
     }
   }
 
+  function handleLayoutChange(next: UiLayout) {
+    setUiLayout(next);
+    localStorage.setItem("antipod_ui_layout", next);
+  }
+
   async function handleOpenMemoryPanel() {
-    const next = !showMemoryPanel;
+    if (uiLayout === "sidebar") {
+      setSidebarSection("memory");
+    }
+    const next = uiLayout === "sidebar" ? true : !showMemoryPanel;
     setShowMemoryPanel(next);
     if (next) {
       try {
@@ -967,6 +986,124 @@ export default function App() {
     }
   }
 
+  const filteredProfiles = profiles.filter((p) => {
+    const q = profileFilter.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.default_project.toLowerCase().includes(q) ||
+      (p.proxy_display ?? "").toLowerCase().includes(q)
+    );
+  });
+
+  function renderProfileActions(p: ProfileStatus) {
+    const isRunning = p.pid !== null;
+    const isTestingThis = testingKey === `card:${p.name}`;
+    const cardMeta = providerMeta(p.antidetect_provider ?? provider);
+    return (
+      <div className="card-actions">
+        {isRunning ? (
+          <>
+            <button
+              className="btn-danger"
+              onClick={() => handleStop(p.name)}
+              disabled={busy}
+            >
+              Стоп
+            </button>
+            <button
+              onClick={() => handleFocus(p.name)}
+              disabled={busy}
+              title="Переключиться к открытому окну этого профиля"
+            >
+              Фокус
+            </button>
+          </>
+        ) : (
+          <button
+            className="btn-primary"
+            onClick={() => handleLaunch(p.name)}
+            disabled={busy}
+          >
+            Запуск
+          </button>
+        )}
+        <button
+          onClick={() => handleOpenBrowser(p)}
+          disabled={busy}
+          title={
+            p.mostlogin_profile_id
+              ? `Открыть привязанный профиль через ${cardMeta.label} Local API`
+              : "Открыть выбранный браузер (или Chrome/Edge по умолчанию)"
+          }
+        >
+          {p.mostlogin_profile_id ? cardMeta.label : "Браузер"}
+        </button>
+        {p.mostlogin_profile_id && (
+          <button
+            className="btn-ghost"
+            onClick={() => handleCloseMostLogin(p.name)}
+            disabled={busy}
+            title={`Закрыть окно этого профиля в ${cardMeta.label}`}
+          >
+            Закр.
+          </button>
+        )}
+        {p.proxy && (
+          <button
+            onClick={() =>
+              handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name)
+            }
+            disabled={busy || testingKey !== null}
+            title="Проверить подключение, внешний IP и страну прокси"
+          >
+            {isTestingThis ? "Проверка..." : "Тест прокси"}
+          </button>
+        )}
+        <button
+          className="btn-ghost"
+          onClick={() => handleOpenHandoff(p.name)}
+          disabled={busy}
+          title="Эстафета: перенести контекст этого профиля в другой аккаунт"
+        >
+          Эстафета
+        </button>
+        <button
+          className="btn-ghost"
+          onClick={() => handleClearCache(p.name)}
+          disabled={busy}
+          title="Очистить кэш Chromium/Electron без потери авторизации"
+        >
+          Кэш
+        </button>
+        <button
+          className="btn-ghost"
+          onClick={() => handleDuplicateProfile(p)}
+          disabled={busy}
+          title="Создать копию профиля в форме ниже"
+        >
+          Копия
+        </button>
+        <button
+          className="btn-ghost"
+          onClick={() => handleEditProfile(p)}
+          disabled={busy}
+          title="Редактировать профиль"
+        >
+          Ред.
+        </button>
+        <button
+          className="btn-ghost"
+          onClick={() => handleDelete(p.name)}
+          disabled={busy}
+          title="Удалить профиль"
+        >
+          ×
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="container">
       <header className="header">
@@ -997,6 +1134,16 @@ export default function App() {
             />
             <span>Автозапуск</span>
           </label>
+          <select
+            className="layout-select"
+            value={uiLayout}
+            onChange={(e) => handleLayoutChange(e.target.value as UiLayout)}
+            title="Переключить вид главного окна"
+          >
+            <option value="grid">Вид: Сетка</option>
+            <option value="sidebar">Вид: Сайдбар</option>
+            <option value="table">Вид: Таблица</option>
+          </select>
           <button onClick={handleOpenReleases} disabled={busy}>
             Релизы
           </button>
@@ -1064,171 +1211,176 @@ export default function App() {
         </button>
       </div>
 
-      <section className="grid">
-        {profiles.map((p) => {
-          const isRunning = p.pid !== null;
-          const isTestingThis = testingKey === `card:${p.name}`;
-          const cardMeta = providerMeta(p.antidetect_provider ?? provider);
-          const proxyBadge = proxyStatuses[p.name];
-          return (
-            <div className="card" key={p.name}>
-              <div className="card-head">
-                <div className="card-title">
-                  <span
-                    className="color-dot"
-                    style={{ backgroundColor: p.titlebar_color }}
+      <div className={uiLayout === "sidebar" ? "sidebar-shell" : ""}>
+        {uiLayout === "sidebar" && (
+          <aside className="sidebar-nav">
+            <button
+              type="button"
+              className={`sidebar-btn ${sidebarSection === "profiles" ? "active" : ""}`}
+              onClick={() => setSidebarSection("profiles")}
+            >
+              Профили ({profiles.length})
+            </button>
+            <button
+              type="button"
+              className={`sidebar-btn ${sidebarSection === "memory" ? "active" : ""}`}
+              onClick={() => {
+                setSidebarSection("memory");
+                if (!showMemoryPanel) void handleOpenMemoryPanel();
+              }}
+            >
+              Память и поиск
+            </button>
+            <button
+              type="button"
+              className={`sidebar-btn ${sidebarSection === "antidetect" ? "active" : ""}`}
+              onClick={() => setSidebarSection("antidetect")}
+            >
+              Антидетекты (API)
+            </button>
+            <button
+              type="button"
+              className={`sidebar-btn ${sidebarSection === "form" ? "active" : ""}`}
+              onClick={() => setSidebarSection("form")}
+            >
+              {editingOriginalName ? "Редактирование" : "+ Добавить профиль"}
+            </button>
+            <button
+              type="button"
+              className={`sidebar-btn ${sidebarSection === "logs" ? "active" : ""}`}
+              onClick={() => setSidebarSection("logs")}
+            >
+              Журнал ({logs.length})
+            </button>
+          </aside>
+        )}
+
+        <div className={uiLayout === "sidebar" ? "sidebar-main" : ""}>
+          {(uiLayout !== "sidebar" || sidebarSection === "profiles") && (
+            <>
+              {uiLayout === "table" && (
+                <div className="form-row" style={{ marginBottom: 10 }}>
+                  <input
+                    type="text"
+                    value={profileFilter}
+                    onChange={(e) => setProfileFilter(e.target.value)}
+                    placeholder="Быстрый фильтр профилей по имени, папке или прокси..."
                   />
-                  <strong>{p.name}</strong>
-                  <span className="badge">{p.mode.toUpperCase()}</span>
                 </div>
-                <span className={isRunning ? "pill running" : "pill stopped"}>
-                  {isRunning
-                    ? `${p.ram_mb ?? 0} MB · ${p.process_count ?? 1} proc`
-                    : "Остановлен"}
-                </span>
-              </div>
+              )}
 
-              <div className="card-meta">
-                <div className="card-path" title={p.default_project}>
-                  {p.default_project}
-                </div>
-                <div
-                  className="card-sub"
-                  title={
-                    p.mostlogin_profile_id
-                      ? `${cardMeta.label} profileId: ${p.mostlogin_profile_id}`
-                      : p.browser_path ??
-                        "Автопоиск: Chrome → Edge → Brave → Firefox"
-                  }
-                >
-                  Браузер: {formatBrowserLabel(p, mlProfiles, cardMeta.label)}
-                  {isRunning ? ` · PID ${p.pid}` : ""}
-                </div>
-                {p.proxy_display && (
-                  <div
-                    className="card-sub"
-                    title="Локальный мост для Antigravity и Chromium-браузеров"
-                  >
-                    Прокси: {p.proxy_display}
+              {uiLayout === "table" ? (
+                <div className="profile-table">
+                  <div className="profile-table-row head">
+                    <span>Профиль</span>
+                    <span>Режим</span>
+                    <span>Прокси</span>
+                    <span>ОЗУ</span>
+                    <span>Действия</span>
                   </div>
-                )}
-                {proxyBadge && (
-                  <div
-                    className={
-                      proxyBadge.ok ? "proxy-badge ok" : "proxy-badge err"
-                    }
-                    title={proxyBadge.text}
-                  >
-                    {proxyBadge.ok ? `✓ ${proxyBadge.text}` : `✕ ${proxyBadge.text}`}
-                  </div>
-                )}
-              </div>
+                  {filteredProfiles.map((p) => {
+                    const isRunning = p.pid !== null;
+                    const proxyBadge = proxyStatuses[p.name];
+                    return (
+                      <div className="profile-table-row" key={p.name}>
+                        <span className="card-title">
+                          <span
+                            className="color-dot"
+                            style={{ backgroundColor: p.titlebar_color }}
+                          />
+                          <strong title={p.default_project}>{p.name}</strong>
+                        </span>
+                        <span className="badge">{p.mode.toUpperCase()}</span>
+                        <span
+                          className="card-path"
+                          title={proxyBadge?.text || p.proxy_display || "—"}
+                        >
+                          {proxyBadge
+                            ? proxyBadge.ok
+                              ? `✓ ${proxyBadge.text}`
+                              : `✕ ${proxyBadge.text}`
+                            : p.proxy_display ?? "—"}
+                        </span>
+                        <span className={isRunning ? "pill running" : "pill stopped"}>
+                          {isRunning ? `${p.ram_mb ?? 0} MB` : "Стоп"}
+                        </span>
+                        {renderProfileActions(p)}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <section className="grid">
+                  {filteredProfiles.map((p) => {
+                    const isRunning = p.pid !== null;
+                    const cardMeta = providerMeta(p.antidetect_provider ?? provider);
+                    const proxyBadge = proxyStatuses[p.name];
+                    return (
+                      <div className="card" key={p.name}>
+                        <div className="card-head">
+                          <div className="card-title">
+                            <span
+                              className="color-dot"
+                              style={{ backgroundColor: p.titlebar_color }}
+                            />
+                            <strong>{p.name}</strong>
+                            <span className="badge">{p.mode.toUpperCase()}</span>
+                          </div>
+                          <span className={isRunning ? "pill running" : "pill stopped"}>
+                            {isRunning
+                              ? `${p.ram_mb ?? 0} MB · ${p.process_count ?? 1} proc`
+                              : "Остановлен"}
+                          </span>
+                        </div>
 
-              <div className="card-actions">
-                {isRunning ? (
-                  <>
-                    <button
-                      className="btn-danger"
-                      onClick={() => handleStop(p.name)}
-                      disabled={busy}
-                    >
-                      Стоп
-                    </button>
-                    <button
-                      onClick={() => handleFocus(p.name)}
-                      disabled={busy}
-                      title="Переключиться к открытому окну этого профиля"
-                    >
-                      Фокус
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    className="btn-primary"
-                    onClick={() => handleLaunch(p.name)}
-                    disabled={busy}
-                  >
-                    Запуск
-                  </button>
-                )}
-                <button
-                  onClick={() => handleOpenBrowser(p)}
-                  disabled={busy}
-                  title={
-                    p.mostlogin_profile_id
-                      ? `Открыть привязанный профиль через ${cardMeta.label} Local API`
-                      : "Открыть выбранный браузер (или Chrome/Edge по умолчанию)"
-                  }
-                >
-                  {p.mostlogin_profile_id ? cardMeta.label : "Браузер"}
-                </button>
-                {p.mostlogin_profile_id && (
-                  <button
-                    className="btn-ghost"
-                    onClick={() => handleCloseMostLogin(p.name)}
-                    disabled={busy}
-                    title={`Закрыть окно этого профиля в ${cardMeta.label}`}
-                  >
-                    Закр.
-                  </button>
-                )}
-                {p.proxy && (
-                  <button
-                    onClick={() =>
-                      handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name)
-                    }
-                    disabled={busy || testingKey !== null}
-                    title="Проверить подключение, внешний IP и страну прокси"
-                  >
-                    {isTestingThis ? "Проверка..." : "Тест прокси"}
-                  </button>
-                )}
-                <button
-                  className="btn-ghost"
-                  onClick={() => handleOpenHandoff(p.name)}
-                  disabled={busy}
-                  title="Эстафета: перенести контекст этого профиля в другой аккаунт"
-                >
-                  Эстафета
-                </button>
-                <button
-                  className="btn-ghost"
-                  onClick={() => handleClearCache(p.name)}
-                  disabled={busy}
-                  title="Очистить кэш Chromium/Electron без потери авторизации"
-                >
-                  Кэш
-                </button>
-                <button
-                  className="btn-ghost"
-                  onClick={() => handleDuplicateProfile(p)}
-                  disabled={busy}
-                  title="Создать копию профиля в форме ниже"
-                >
-                  Копия
-                </button>
-                <button
-                  className="btn-ghost"
-                  onClick={() => handleEditProfile(p)}
-                  disabled={busy}
-                  title="Редактировать профиль"
-                >
-                  Ред.
-                </button>
-                <button
-                  className="btn-ghost"
-                  onClick={() => handleDelete(p.name)}
-                  disabled={busy}
-                  title="Удалить профиль"
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </section>
+                        <div className="card-meta">
+                          <div className="card-path" title={p.default_project}>
+                            {p.default_project}
+                          </div>
+                          <div
+                            className="card-sub"
+                            title={
+                              p.mostlogin_profile_id
+                                ? `${cardMeta.label} profileId: ${p.mostlogin_profile_id}`
+                                : p.browser_path ??
+                                  "Автопоиск: Chrome → Edge → Brave → Firefox"
+                            }
+                          >
+                            Браузер: {formatBrowserLabel(p, mlProfiles, cardMeta.label)}
+                            {isRunning ? ` · PID ${p.pid}` : ""}
+                          </div>
+                          {p.proxy_display && (
+                            <div
+                              className="card-sub"
+                              title="Локальный мост для Antigravity и Chromium-браузеров"
+                            >
+                              Прокси: {p.proxy_display}
+                            </div>
+                          )}
+                          {proxyBadge && (
+                            <div
+                              className={
+                                proxyBadge.ok ? "proxy-badge ok" : "proxy-badge err"
+                              }
+                              title={proxyBadge.text}
+                            >
+                              {proxyBadge.ok
+                                ? `✓ ${proxyBadge.text}`
+                                : `✕ ${proxyBadge.text}`}
+                            </div>
+                          )}
+                        </div>
 
+                        {renderProfileActions(p)}
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+            </>
+          )}
+
+      {(uiLayout !== "sidebar" || sidebarSection === "antidetect") && (
       <section className="add-form">
         <h2>Антидетект-браузер (Local API)</h2>
         <div className="form-row">
@@ -1274,7 +1426,9 @@ export default function App() {
           </button>
         </div>
       </section>
+      )}
 
+      {(uiLayout !== "sidebar" || sidebarSection === "form") && (
       <form className="add-form" onSubmit={handleAddProfile}>
         <h2>
           {editingOriginalName
@@ -1432,8 +1586,10 @@ export default function App() {
           )}
         </div>
       </form>
+      )}
 
-      {showMemoryPanel && (
+      {((uiLayout === "sidebar" && sidebarSection === "memory") ||
+        (uiLayout !== "sidebar" && showMemoryPanel)) && (
         <section className="add-form">
           <div className="log-head">
             <h2>Память, поиск по чатам и русификация IDE</h2>
@@ -1668,7 +1824,8 @@ export default function App() {
         </section>
       )}
 
-      {showLogs && (
+      {((uiLayout === "sidebar" && sidebarSection === "logs") ||
+        (uiLayout !== "sidebar" && showLogs)) && (
         <section className="log-panel">
           <div className="log-head">
             <h2>Журнал событий</h2>
@@ -1689,6 +1846,8 @@ export default function App() {
           </div>
         </section>
       )}
+        </div>
+      </div>
 
       {handoffData && (
         <div

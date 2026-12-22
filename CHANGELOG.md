@@ -5,6 +5,14 @@
 
 ---
 
+## [v2.1.0] — 2026-12-23
+
+### Добавлено
+- **Выбор вида главного окна (3 обложки):** переключатель в шапке между **Сетка** (карточки), **Сайдбар** (боковое меню вкладок без прокрутки) и **Таблица** (компактный список с быстрым фильтром).
+- **Скрипт очистки хвостов сторонних расширений:** добавлен [cleanup-crossmem.ps1](scripts/cleanup-crossmem.ps1) для удаления `crossmem` и `antigravity-features-v2`, остановки их фоновых `node.exe` процессов и очистки `mcp_config.json` (не затрагивая `antipod-memory`).
+
+---
+
 ## [v2.0.0] — 2026-12-23
 
 ### Добавлено
@@ -112,6 +120,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.1.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.0
 [v2.0.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.0.0
 [v1.6.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.6.1
 [v1.6.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.6.0
