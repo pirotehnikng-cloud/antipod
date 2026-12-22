@@ -190,8 +190,19 @@ fn tool_definitions() -> Value {
 
 fn handle_tool_call(name: &str, args: &Value) -> Value {
     let profile_env = env::var("ANTIPOD_PROFILE").unwrap_or_else(|_| "unknown".to_string());
+    match execute_tool(name, args, &profile_env) {
+        Ok(text) => json!({
+            "content": [{ "type": "text", "text": text }]
+        }),
+        Err(err) => json!({
+            "isError": true,
+            "content": [{ "type": "text", "text": err.to_string() }]
+        }),
+    }
+}
 
-    let res: Result<String, CoreError> = match name {
+fn execute_tool(name: &str, args: &Value, profile_env: &str) -> Result<String, CoreError> {
+    match name {
         "memory_search" => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             let scope = args.get("scope").and_then(Value::as_str);
@@ -213,8 +224,10 @@ fn handle_tool_call(name: &str, args: &Value) -> Value {
             let content = args.get("content").and_then(Value::as_str).unwrap_or("");
             let scope = args.get("scope").and_then(Value::as_str).unwrap_or("global");
             let tags = args.get("tags").and_then(Value::as_str).unwrap_or("");
-            let id = save_memory(scope, title, content, tags, &profile_env)?;
-            Ok(format!("Saved memory card #{id} (scope={scope}, source={profile_env})"))
+            let id = save_memory(scope, title, content, tags, profile_env)?;
+            Ok(format!(
+                "Saved memory card #{id} (scope={scope}, source={profile_env})"
+            ))
         }
         "memory_list" => {
             let limit = args
@@ -234,16 +247,6 @@ fn handle_tool_call(name: &str, args: &Value) -> Value {
             Ok(format!("Deleted memory card #{id}"))
         }
         _ => Err(CoreError::Config(format!("Unknown tool: {name}"))),
-    };
-
-    match res {
-        Ok(text) => json!({
-            "content": [{ "type": "text", "text": text }]
-        }),
-        Err(err) => json!({
-            "isError": true,
-            "content": [{ "type": "text", "text": err.to_string() }]
-        }),
     }
 }
 
