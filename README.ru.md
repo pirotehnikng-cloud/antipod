@@ -141,7 +141,7 @@
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v2.1.1-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v2.2.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* В блоке **Антидетект-браузер (Local API)** выберите ваш браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.

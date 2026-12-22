@@ -5,6 +5,13 @@
 
 ---
 
+## [v2.2.0] — 2026-12-23
+
+### Изменено
+- **Полноценная русификация Antigravity IDE (`ru_patch.js`):** словарь расширен до 180+ ключевых фраз (верхнее меню, проводник, Git, настройки, все панели и статусы агента Antigravity), добавлены регулярные выражения для динамических счётчиков (`Thought for ...`, `N files changed`, `Step X of Y`, `N min ago`), перевод атрибутов (`placeholder`, `title`, `aria-label`, `data-tooltip`) и поддержка Shadow DOM.
+
+---
+
 ## [v2.1.1] — 2026-12-23
 
 ### Исправлено
@@ -127,6 +134,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.2.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.2.0
 [v2.1.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.1
 [v2.1.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.0
 [v2.0.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.0.0

@@ -12,6 +12,7 @@ use crate::CoreError;
 const PATCH_START: &str = "\n/* ANTIPOD_RU_PATCH_START */\n";
 const PATCH_END: &str = "\n/* ANTIPOD_RU_PATCH_END */\n";
 const ASAR_BLOCK_SIZE: usize = 4 * 1024 * 1024;
+const RU_PATCH_JS: &str = include_str!("ru_patch.js");
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RussianPatchStatus {
@@ -429,106 +430,6 @@ pub fn apply_profile_locale(user_data_dir: &Path, enable_ru: bool) -> Result<(),
     fs::write(locale_path, formatted)?;
     Ok(())
 }
-
-const RU_PATCH_JS: &str = r#"(function(){
-  try {
-    if (typeof window === "undefined") return;
-    if (window.__antipodRuPatchActive) return;
-    window.__antipodRuPatchActive = true;
-    const DICT = {
-      "New Conversation": "Новый диалог",
-      "New Chat": "Новый чат",
-      "Accept all": "Принять всё",
-      "Accept": "Принять",
-      "Reject all": "Отклонить всё",
-      "Reject": "Отклонить",
-      "Review changes": "Просмотреть изменения",
-      "Submit": "Отправить",
-      "Planning": "Планирование",
-      "Fast": "Быстрый",
-      "Files": "Файлы",
-      "Explorer": "Проводник",
-      "Search": "Поиск",
-      "Source Control": "Контроль версий",
-      "Run and Debug": "Запуск и отладка",
-      "Extensions": "Расширения",
-      "Settings": "Настройки",
-      "Terminal": "Терминал",
-      "Problems": "Проблемы",
-      "Output": "Вывод",
-      "Debug Console": "Консоль отладки",
-      "Artifacts": "Артефакты",
-      "Task": "Задача",
-      "Implementation Plan": "План реализации",
-      "Walkthrough": "Итоги",
-      "Cancel": "Отмена",
-      "Close": "Закрыть",
-      "Save": "Сохранить",
-      "Delete": "Удалить",
-      "Copy": "Копировать",
-      "Model": "Модель",
-      "Open": "Открыть",
-      "Reload Window": "Перезагрузить окно",
-      "Ask anything": "Спросите что угодно",
-      "Thinking...": "Думаю...",
-      "View": "Просмотр",
-      "Edit": "Редактировать",
-      "Proceed": "Продолжить",
-      "Run command": "Выполнить команду"
-    };
-
-    function translateText(val) {
-      if (!val) return val;
-      const trimmed = val.trim();
-      if (!trimmed) return val;
-      const mapped = DICT[trimmed];
-      if (!mapped) return val;
-      return val.replace(trimmed, mapped);
-    }
-
-    function walk(root) {
-      if (!root) return;
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-      let node;
-      while ((node = walker.nextNode())) {
-        const parent = node.parentElement;
-        if (!parent) continue;
-        const tag = parent.tagName;
-        if (tag === "SCRIPT" || tag === "STYLE" || tag === "CODE" || tag === "PRE" || tag === "TEXTAREA" || tag === "INPUT") continue;
-        if (parent.closest && parent.closest(".monaco-editor, code, pre, [contenteditable='true']")) continue;
-        const next = translateText(node.nodeValue);
-        if (next !== node.nodeValue) {
-          node.nodeValue = next;
-        }
-      }
-    }
-
-    let scheduled = false;
-    function scheduleWalk() {
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(() => {
-        scheduled = false;
-        if (document.body) walk(document.body);
-      });
-    }
-
-    const start = () => {
-      if (!document.body) {
-        setTimeout(start, 300);
-        return;
-      }
-      walk(document.body);
-      const obs = new MutationObserver(scheduleWalk);
-      obs.observe(document.body, { childList: true, subtree: true });
-    };
-    if (document.readyState === "loading") {
-      window.addEventListener("DOMContentLoaded", start);
-    } else {
-      start();
-    }
-  } catch (_) {}
-})();"#;
 
 #[cfg(test)]
 mod tests {
