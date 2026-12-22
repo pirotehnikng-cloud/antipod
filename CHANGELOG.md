@@ -5,6 +5,13 @@
 
 ---
 
+## [v2.1.1] — 2026-12-23
+
+### Исправлено
+- **Патч русификации Antigravity IDE (`app.asar`):** добавлен нативный парсер и патчер `resources/app.asar` на чистом Rust (с обновлением SHA-256 `integrity`, смещений и автоматическим бэкапом `app.asar.antipod.bak`), так как в Windows-сборках Antigravity файлы интерфейса упакованы в `app.asar`, а не лежат в открытой папке `out/`.
+
+---
+
 ## [v2.1.0] — 2026-12-23
 
 ### Добавлено
@@ -120,6 +127,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.1.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.1
 [v2.1.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.0
 [v2.0.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.0.0
 [v1.6.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v1.6.1
