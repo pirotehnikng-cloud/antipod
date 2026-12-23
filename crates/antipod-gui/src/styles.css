@@ -609,19 +609,28 @@ button:disabled {
 }
 
 .menu-dropdown {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 40;
-  min-width: 215px;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 120;
+  min-width: 280px;
+  max-width: 90vw;
   background: #161b26;
   border: 1px solid #2c3548;
-  border-radius: 10px;
-  padding: 6px;
+  border-radius: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  gap: 4px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+}
+
+.menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: rgba(0, 0, 0, 0.45);
 }
 
 .menu-dropdown button {

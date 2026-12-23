@@ -1104,11 +1104,31 @@ export default function App() {
             ⋮
           </button>
           {menuOpen && (
-            <div
-              className="menu-dropdown"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {isRunning && (
+            <>
+              <div
+                className="menu-backdrop"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenMenuFor(null);
+                }}
+              />
+              <div
+                className="menu-dropdown"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: "#94a3b8",
+                    padding: "4px 10px 6px",
+                    borderBottom: "1px solid #232c3d",
+                    marginBottom: 4,
+                  }}
+                >
+                  Профиль: {p.name}
+                </div>
+                {isRunning && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1185,18 +1205,19 @@ export default function App() {
               >
                 Редактировать
               </button>
-              <button
-                type="button"
-                className="danger"
-                onClick={() => {
-                  setOpenMenuFor(null);
-                  handleDelete(p.name);
-                }}
-                title="Удалить профиль из списка AntiPod"
-              >
-                Удалить профиль
-              </button>
-            </div>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={() => {
+                    setOpenMenuFor(null);
+                    handleDelete(p.name);
+                  }}
+                  title="Удалить профиль из списка AntiPod"
+                >
+                  Удалить профиль
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>
