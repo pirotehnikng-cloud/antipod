@@ -824,9 +824,24 @@ fn delete_memory_card(id: i64, state: State<'_, AppState>) -> Result<(), String>
 }
 
 #[tauri::command]
-fn build_profile_handoff(name: String) -> Result<antipod_core::HandoffBundle, String> {
+fn list_profile_handoff_conversations(
+    name: String,
+) -> Result<Vec<antipod_core::ConversationSummary>, String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
-    antipod_core::build_handoff_bundle(&cfg.profiles_root, &name).map_err(|e| e.to_string())
+    Ok(antipod_core::list_profile_conversations(
+        &cfg.profiles_root,
+        &name,
+    ))
+}
+
+#[tauri::command]
+fn build_profile_handoff(
+    name: String,
+    conversation_id: Option<String>,
+) -> Result<antipod_core::HandoffBundle, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    antipod_core::build_handoff_bundle(&cfg.profiles_root, &name, conversation_id.as_deref())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1051,6 +1066,7 @@ pub fn run() {
             search_memory_cards,
             save_memory_card,
             delete_memory_card,
+            list_profile_handoff_conversations,
             build_profile_handoff,
             get_assistant_settings,
             save_assistant_config

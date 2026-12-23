@@ -99,11 +99,20 @@ interface MemoryCard {
   updated_at: number;
 }
 
+interface ConversationSummary {
+  conversation_id: string;
+  title: string;
+  updated_at: number;
+  has_transcript: boolean;
+  artifact_count: number;
+}
+
 interface HandoffBundle {
   profile_name: string;
   conversation_id: string | null;
   prompt: string;
   source_files: number;
+  transcript_messages: number;
   memory_cards_used: number;
 }
 
@@ -202,6 +211,9 @@ export default function App() {
   const [ruPatchStatus, setRuPatchStatus] = useState<RussianPatchStatus | null>(null);
 
   const [handoffData, setHandoffData] = useState<HandoffBundle | null>(null);
+  const [handoffConversations, setHandoffConversations] = useState<
+    ConversationSummary[]
+  >([]);
   const [handoffTargetProfile, setHandoffTargetProfile] = useState("");
   const [handoffCompressing, setHandoffCompressing] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
@@ -802,16 +814,37 @@ export default function App() {
     }
   }
 
-  async function handleOpenHandoff(name: string) {
+  async function handleOpenHandoff(name: string, conversationId?: string) {
     try {
+      const convs = await invoke<ConversationSummary[]>(
+        "list_profile_handoff_conversations",
+        { name },
+      );
+      setHandoffConversations(convs);
+      const targetConvId =
+        conversationId ?? convs[0]?.conversation_id ?? undefined;
       const bundle = await invoke<HandoffBundle>("build_profile_handoff", {
         name,
+        conversationId: targetConvId ?? null,
       });
       setHandoffData(bundle);
       const other = profiles.find((p) => p.name !== name);
       setHandoffTargetProfile(other ? other.name : "");
     } catch (err) {
       setStatusMsg(`Ошибка сборки эстафеты: ${String(err)}`);
+    }
+  }
+
+  async function handleSelectHandoffConversation(convId: string) {
+    if (!handoffData) return;
+    try {
+      const bundle = await invoke<HandoffBundle>("build_profile_handoff", {
+        name: handoffData.profile_name,
+        conversationId: convId,
+      });
+      setHandoffData(bundle);
+    } catch (err) {
+      setStatusMsg(`Ошибка загрузки ветки: ${String(err)}`);
     }
   }
 
@@ -1871,10 +1904,30 @@ export default function App() {
               </button>
             </div>
             <p className="modal-desc">
-              Собрано артефактов: {handoffData.source_files} · карточек памяти:{" "}
+              Собрано сообщений: {handoffData.transcript_messages} · артефактов:{" "}
+              {handoffData.source_files} · карточек памяти:{" "}
               {handoffData.memory_cards_used}. Скопируйте конспект и вставьте в
               новый чат другого аккаунта.
             </p>
+            {handoffConversations.length > 0 && (
+              <div className="form-row" style={{ marginBottom: 8 }}>
+                <select
+                  value={handoffData.conversation_id ?? ""}
+                  onChange={(e) =>
+                    handleSelectHandoffConversation(e.target.value)
+                  }
+                  style={{ width: "100%" }}
+                >
+                  {handoffConversations.map((c) => (
+                    <option key={c.conversation_id} value={c.conversation_id}>
+                      {c.title}
+                      {c.artifact_count > 0 ? ` (${c.artifact_count} md)` : ""}
+                      {c.has_transcript ? " [диалог]" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <textarea
               className="handoff-textarea"
               value={handoffData.prompt}

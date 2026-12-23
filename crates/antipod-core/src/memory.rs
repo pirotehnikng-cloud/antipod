@@ -39,11 +39,21 @@ pub struct MemoryCard {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ConversationSummary {
+    pub conversation_id: String,
+    pub title: String,
+    pub updated_at: i64,
+    pub has_transcript: bool,
+    pub artifact_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct HandoffBundle {
     pub profile_name: String,
     pub conversation_id: Option<String>,
     pub prompt: String,
     pub source_files: usize,
+    pub transcript_messages: usize,
     pub memory_cards_used: usize,
 }
 
@@ -501,9 +511,154 @@ pub fn delete_memory(id: i64) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn clean_transcript_text(raw: &str) -> String {
+    let mut s = raw.trim();
+    if let Some(idx) = s.find("<ADDITIONAL_METADATA>") {
+        s = s[..idx].trim();
+    }
+    if let Some(rest) = s.strip_prefix("<USER_REQUEST>") {
+        s = rest.trim();
+    }
+    if let Some(rest) = s.strip_suffix("</USER_REQUEST>") {
+        s = rest.trim();
+    }
+    s.to_string()
+}
+
+fn read_transcript_messages(conv_path: &Path) -> Vec<(String, String)> {
+    let transcript_path = conv_path
+        .join(".system_generated")
+        .join("logs")
+        .join("transcript.jsonl");
+    let Ok(raw) = fs::read_to_string(&transcript_path) else {
+        return Vec::new();
+    };
+    let mut msgs = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let role = match msg_type {
+            "USER_INPUT" => "Пользователь",
+            "PLANNER_RESPONSE" => "Ассистент",
+            _ => continue,
+        };
+        let Some(content) = val.get("content").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let cleaned = clean_transcript_text(content);
+        if cleaned.is_empty() {
+            continue;
+        }
+        msgs.push((role.to_string(), cleaned));
+    }
+    msgs
+}
+
+fn extract_conversation_title(conv_path: &Path, fallback_id: &str) -> (String, bool, usize) {
+    let mut artifact_count = 0usize;
+    let mut md_title = None;
+
+    if let Ok(entries) = fs::read_dir(conv_path) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if ext == "md" {
+                artifact_count += 1;
+                if md_title.is_none() {
+                    if let Ok(text) = fs::read_to_string(&p) {
+                        let fname = entry.file_name().to_string_lossy().to_string();
+                        let t = extract_title_from_md(&text, &fname);
+                        if !t.is_empty() {
+                            md_title = Some(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let msgs = read_transcript_messages(conv_path);
+    let has_transcript = !msgs.is_empty();
+    let transcript_title = msgs
+        .iter()
+        .find(|(role, _)| role == "Пользователь")
+        .map(|(_, text)| {
+            let first_line = text.lines().next().unwrap_or(text).trim();
+            let shortened: String = first_line.chars().take(72).collect();
+            if first_line.chars().count() > 72 {
+                format!("{shortened}...")
+            } else {
+                shortened
+            }
+        });
+
+    let title = transcript_title
+        .or(md_title)
+        .unwrap_or_else(|| fallback_id.chars().take(12).collect());
+    (title, has_transcript, artifact_count)
+}
+
+pub fn list_profile_conversations(
+    profiles_root: &Path,
+    profile_name: &str,
+) -> Vec<ConversationSummary> {
+    let brain_dir = profiles_root
+        .join(profile_name)
+        .join("home")
+        .join(".gemini")
+        .join("antigravity")
+        .join("brain");
+
+    let mut convs = Vec::new();
+    let Ok(entries) = fs::read_dir(&brain_dir) else {
+        return convs;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let conv_id = entry.file_name().to_string_lossy().to_string();
+        if conv_id.starts_with('.') {
+            continue;
+        }
+        let updated_at = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let (title, has_transcript, artifact_count) = extract_conversation_title(&p, &conv_id);
+        convs.push(ConversationSummary {
+            conversation_id: conv_id,
+            title,
+            updated_at,
+            has_transcript,
+            artifact_count,
+        });
+    }
+    convs.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    convs
+}
+
 pub fn build_handoff_bundle(
     profiles_root: &Path,
     profile_name: &str,
+    conversation_id: Option<&str>,
 ) -> Result<HandoffBundle, CoreError> {
     let brain_dir = profiles_root
         .join(profile_name)
@@ -535,11 +690,21 @@ pub fn build_handoff_bundle(
     }
     conv_dirs.sort_by(|a, b| b.0.cmp(&a.0));
 
+    let chosen = if let Some(req_id) = conversation_id.map(str::trim).filter(|s| !s.is_empty()) {
+        conv_dirs
+            .iter()
+            .find(|(_, id, _)| id == req_id)
+            .or_else(|| conv_dirs.first())
+    } else {
+        conv_dirs.first()
+    };
+
     let mut sections = Vec::new();
     let mut latest_conv_id = None;
     let mut source_files = 0usize;
+    let mut transcript_messages = 0usize;
 
-    if let Some((_, conv_id, conv_path)) = conv_dirs.first() {
+    if let Some((_, conv_id, conv_path)) = chosen {
         latest_conv_id = Some(conv_id.clone());
         let mut files: Vec<(String, String)> = Vec::new();
         if let Ok(entries) = fs::read_dir(conv_path) {
@@ -571,6 +736,22 @@ pub fn build_handoff_bundle(
         for (fname, excerpt) in files {
             sections.push(format!("### Артефакт `{fname}`\n{excerpt}"));
         }
+
+        let msgs = read_transcript_messages(conv_path);
+        transcript_messages = msgs.len();
+        if !msgs.is_empty() {
+            let tail_start = msgs.len().saturating_sub(12);
+            let mut lines = Vec::new();
+            for (role, text) in &msgs[tail_start..] {
+                let snippet: String = text.chars().take(900).collect();
+                let suffix = if text.chars().count() > 900 { "..." } else { "" };
+                lines.push(format!("**{role}:** {snippet}{suffix}"));
+            }
+            sections.push(format!(
+                "### Последние сообщения ветки (всего: {transcript_messages})\n{}",
+                lines.join("\n\n")
+            ));
+        }
     }
 
     let memories = list_memories(10).unwrap_or_default();
@@ -595,7 +776,7 @@ pub fn build_handoff_bundle(
         )
     } else {
         format!(
-            "# Эстафета контекста (из профиля `{profile_name}`)\n\nПродолжи работу с места остановки. Ниже актуальные артефакты последнего диалога{} и ключевые правила проекта:\n\n{}",
+            "# Эстафета контекста (из профиля `{profile_name}`)\n\nПродолжи работу с места остановки. Ниже контекст выбранной ветки{} и ключевые правила проекта:\n\n{}",
             latest_conv_id
                 .as_deref()
                 .map(|id| format!(" (`{id}`)"))
@@ -609,6 +790,7 @@ pub fn build_handoff_bundle(
         conversation_id: latest_conv_id,
         prompt,
         source_files,
+        transcript_messages,
         memory_cards_used,
     })
 }
