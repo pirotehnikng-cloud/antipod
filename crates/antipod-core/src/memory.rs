@@ -834,6 +834,65 @@ pub fn build_handoff_bundle(
     })
 }
 
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<usize, CoreError> {
+    fs::create_dir_all(dst)?;
+    let mut copied = 0usize;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copied += copy_dir_recursive(&from, &to)?;
+        } else if file_type.is_file() {
+            fs::copy(&from, &to)?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+pub fn copy_conversation_to_profile(
+    profiles_root: &Path,
+    source_profile: &str,
+    target_profile: &str,
+    conversation_id: &str,
+) -> Result<usize, CoreError> {
+    let conv_id = conversation_id.trim();
+    if conv_id.is_empty() || conv_id.contains("..") || conv_id.contains('/') || conv_id.contains('\\') {
+        return Err(CoreError::Config("Некорректный ID ветки".to_string()));
+    }
+    let src_ag = profiles_root
+        .join(source_profile)
+        .join("home")
+        .join(".gemini")
+        .join("antigravity");
+    let dst_ag = profiles_root
+        .join(target_profile)
+        .join("home")
+        .join(".gemini")
+        .join("antigravity");
+
+    let src_brain = src_ag.join("brain").join(conv_id);
+    if !src_brain.is_dir() {
+        return Err(CoreError::Config(format!(
+            "Ветка `{conv_id}` не найдена в профиле `{source_profile}`"
+        )));
+    }
+    let dst_brain = dst_ag.join("brain").join(conv_id);
+    let mut copied = copy_dir_recursive(&src_brain, &dst_brain)?;
+
+    let src_ann = src_ag.join("annotations").join(format!("{conv_id}.pbtxt"));
+    if src_ann.is_file() {
+        let dst_ann_dir = dst_ag.join("annotations");
+        fs::create_dir_all(&dst_ann_dir)?;
+        fs::copy(&src_ann, dst_ann_dir.join(format!("{conv_id}.pbtxt")))?;
+        copied += 1;
+    }
+
+    Ok(copied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

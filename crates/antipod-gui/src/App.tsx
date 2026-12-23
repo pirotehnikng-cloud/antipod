@@ -894,6 +894,29 @@ export default function App() {
     }
   }
 
+  async function handleCopyConversationFiles() {
+    if (
+      !handoffData ||
+      !handoffTargetProfile ||
+      !handoffData.conversation_id
+    ) {
+      return;
+    }
+    try {
+      const count = await invoke<number>("copy_profile_conversation", {
+        sourceProfile: handoffData.profile_name,
+        targetProfile: handoffTargetProfile,
+        conversationId: handoffData.conversation_id,
+      });
+      setStatusMsg(
+        `Ветка скопирована в "${handoffTargetProfile}" (файлов: ${count}). Перезапустите целевой Antigravity, чтобы она появилась в списке.`
+      );
+      setHandoffData(null);
+    } catch (err) {
+      setStatusMsg(`Ошибка копирования ветки: ${String(err)}`);
+    }
+  }
+
   async function handleCopyHandoffAndSwitch() {
     if (!handoffData) return;
     try {
@@ -1959,6 +1982,17 @@ export default function App() {
                   {handoffCompressing ? "Сжатие..." : "Сжать через Gemini"}
                 </button>
               )}
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={handleCopyConversationFiles}
+                disabled={
+                  !handoffTargetProfile || !handoffData.conversation_id
+                }
+                title="Физически скопировать папку ветки (brain + название) в выбранный профиль"
+              >
+                Перенести ветку
+              </button>
               <button
                 type="button"
                 className="btn-primary"

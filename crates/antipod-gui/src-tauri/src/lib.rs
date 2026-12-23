@@ -835,6 +835,22 @@ fn list_profile_handoff_conversations(
 }
 
 #[tauri::command]
+fn copy_profile_conversation(
+    source_profile: String,
+    target_profile: String,
+    conversation_id: String,
+) -> Result<usize, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    antipod_core::copy_conversation_to_profile(
+        &cfg.profiles_root,
+        &source_profile,
+        &target_profile,
+        &conversation_id,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn build_profile_handoff(
     name: String,
     conversation_id: Option<String>,
@@ -1067,6 +1083,7 @@ pub fn run() {
             save_memory_card,
             delete_memory_card,
             list_profile_handoff_conversations,
+            copy_profile_conversation,
             build_profile_handoff,
             get_assistant_settings,
             save_assistant_config

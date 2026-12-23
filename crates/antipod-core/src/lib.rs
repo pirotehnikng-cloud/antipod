@@ -34,9 +34,9 @@ pub use config::{
 pub use isolation::{clear_profile_cache, import_system_account, SystemImportStats};
 pub use mcp::{run_mcp_memory_server, sync_mcp_memory_config};
 pub use memory::{
-    build_handoff_bundle, delete_memory, list_memories, list_profile_conversations,
-    reindex_profile_chats, save_memory, search_chats, search_memories, ChatSearchHit,
-    ConversationSummary, HandoffBundle, IndexStats, MemoryCard,
+    build_handoff_bundle, copy_conversation_to_profile, delete_memory, list_memories,
+    list_profile_conversations, reindex_profile_chats, save_memory, search_chats, search_memories,
+    ChatSearchHit, ConversationSummary, HandoffBundle, IndexStats, MemoryCard,
 };
 pub use russian_patch::{
     apply_profile_locale, apply_russian_patch, install_vscode_ru_language_pack,
