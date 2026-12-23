@@ -495,7 +495,21 @@
       "Background": "Фон",
       "Foreground": "Текст",
       "Accent": "Акцент",
-      "Code Preview": "Предпросмотр кода"
+      "Code Preview": "Предпросмотр кода",
+
+      // Home screen & composer
+      "Build me a web app": "Создай веб-приложение",
+      "Add a Gemini feature to my app": "Добавь функцию Gemini в приложение",
+      "Bring over my setup from other Agentic Developer Tools": "Перенеси настройки из других AI-инструментов",
+      "This Computer": "Этот компьютер",
+      "No Project": "Без проекта",
+      "Ask anything, @ to mention, / for actions": "Спросите что угодно, @ для упоминания, / для действий",
+
+      // Appearance (extra)
+      "Conversation Width": "Ширина диалога",
+      "Wide": "Широкая",
+      "Narrow": "Узкая",
+      "Accessibility": "Специальные возможности"
     };
 
     const REGEX_RULES = [
@@ -528,7 +542,8 @@
       [/^You have used some of your 5-hour limit, it will fully refresh in (.+)\.$/i, "Часть 5-часового лимита использована, полное обновление через $1."],
       [/^(.+?)\s+High$/i, "$1 Высокий"],
       [/^(.+?)\s+Medium$/i, "$1 Средний"],
-      [/^(.+?)\s+Low$/i, "$1 Низкий"]
+      [/^(.+?)\s+Low$/i, "$1 Низкий"],
+      [/^Hey\s+(.+?),\s*what should we build today\?$/i, "Привет, $1! Что создадим сегодня?"]
     ];
 
     function translateStr(raw) {

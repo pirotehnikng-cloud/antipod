@@ -5,6 +5,14 @@
 
 ---
 
+## [v2.3.2] — 2026-12-23
+
+### Исправлено и улучшено
+- **Мгновенное применение патча RU:** убран блокирующий запуск `Antigravity.exe --install-extension`, из-за которого при нажатии «Применить патч RU» открывалось лишнее окно Antigravity и интерфейс AntiPod ждал его закрытия.
+- **Перевод стартового экрана и поля ввода:** добавлены фразы `Hey <name>, what should we build today?`, `Build me a web app`, `Add a Gemini feature to my app`, `Bring over my setup from other Agentic Developer Tools`, `This Computer`, `No Project`, `Ask anything, @ to mention, / for actions`.
+
+---
+
 ## [v2.3.1] — 2026-12-23
 
 ### Изменено
@@ -148,6 +156,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.3.2]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.3.2
 [v2.3.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.3.1
 [v2.3.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.3.0
 [v2.2.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.2.0
