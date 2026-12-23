@@ -5,6 +5,13 @@
 
 ---
 
+## [v2.3.1] — 2026-12-23
+
+### Изменено
+- **Полный перевод всех разделов настроек Antigravity (`ru_patch.js`):** добавлено 150+ строк и динамических правил для всех экранов настроек — `Общие`, `Внешний вид`, `Голос`, `Сочетания клавиш`, `Уведомления`, `Модели` (включая оркестратор/исполнитель и уровни моделей), `Использование` (лимиты 5ч / неделя), `Разрешения`, `Браузер`, `Окружения` и `Плагины`.
+
+---
+
 ## [v2.3.0] — 2026-12-23
 
 ### Добавлено и улучшено
@@ -141,6 +148,7 @@
 - Первый релиз **AntiPod** на Rust + Tauri v2 (`antipod-core`, `antipod-cli`, `antipod-gui`).
 - Полная изоляция профилей Google Antigravity (`IDE` и `Standalone App`), цветовая маркировка заголовка, автоматический `git worktree`, мониторинг ОЗУ и управление деревом процессов через Windows Job Objects.
 
+[v2.3.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.3.1
 [v2.3.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.3.0
 [v2.2.0]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.2.0
 [v2.1.1]: https://github.com/pirotehnikng-cloud/antipod/releases/tag/v2.1.1

@@ -174,7 +174,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("2.3.0");
+  const [appVersion, setAppVersion] = useState("2.3.1");
   const [uiLayout, setUiLayout] = useState<UiLayout>(() => {
     const saved = localStorage.getItem("antipod_ui_layout");
     return saved === "sidebar" || saved === "table" ? saved : "grid";
