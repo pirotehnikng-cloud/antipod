@@ -183,11 +183,12 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("2.3.2");
+  const [appVersion, setAppVersion] = useState("2.5.0");
   const [uiLayout, setUiLayout] = useState<UiLayout>(() => {
     const saved = localStorage.getItem("antipod_ui_layout");
     return saved === "sidebar" || saved === "table" ? saved : "grid";
   });
+  const [openMenuFor, setOpenMenuFor] = useState<string | null>(null);
   const [sidebarSection, setSidebarSection] =
     useState<SidebarSection>("profiles");
   const [profileFilter, setProfileFilter] = useState("");
@@ -1056,30 +1057,24 @@ export default function App() {
     const isRunning = p.pid !== null;
     const isTestingThis = testingKey === `card:${p.name}`;
     const cardMeta = providerMeta(p.antidetect_provider ?? provider);
+    const menuOpen = openMenuFor === p.name;
     return (
       <div className="card-actions">
         {isRunning ? (
-          <>
-            <button
-              className="btn-danger"
-              onClick={() => handleStop(p.name)}
-              disabled={busy}
-            >
-              Стоп
-            </button>
-            <button
-              onClick={() => handleFocus(p.name)}
-              disabled={busy}
-              title="Переключиться к открытому окну этого профиля"
-            >
-              Фокус
-            </button>
-          </>
+          <button
+            className="btn-danger"
+            onClick={() => handleStop(p.name)}
+            disabled={busy}
+            title="Остановить запущенный процесс Antigravity для этого профиля"
+          >
+            Стоп
+          </button>
         ) : (
           <button
             className="btn-primary"
             onClick={() => handleLaunch(p.name)}
             disabled={busy}
+            title="Запустить изолированное окно Antigravity для этого профиля"
           >
             Запуск
           </button>
@@ -1095,67 +1090,115 @@ export default function App() {
         >
           {p.mostlogin_profile_id ? cardMeta.label : "Браузер"}
         </button>
-        {p.mostlogin_profile_id && (
+        <div className="menu-wrap">
           <button
-            className="btn-ghost"
-            onClick={() => handleCloseMostLogin(p.name)}
+            type="button"
+            className="btn-ghost menu-trigger"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpenMenuFor(menuOpen ? null : p.name);
+            }}
             disabled={busy}
-            title={`Закрыть окно этого профиля в ${cardMeta.label}`}
+            title="Дополнительные действия для профиля"
           >
-            Закр.
+            ⋮
           </button>
-        )}
-        {p.proxy && (
-          <button
-            onClick={() =>
-              handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name)
-            }
-            disabled={busy || testingKey !== null}
-            title="Проверить подключение, внешний IP и страну прокси"
-          >
-            {isTestingThis ? "Проверка..." : "Тест прокси"}
-          </button>
-        )}
-        <button
-          className="btn-ghost"
-          onClick={() => handleOpenHandoff(p.name)}
-          disabled={busy}
-          title="Эстафета: перенести контекст этого профиля в другой аккаунт"
-        >
-          Эстафета
-        </button>
-        <button
-          className="btn-ghost"
-          onClick={() => handleClearCache(p.name)}
-          disabled={busy}
-          title="Очистить кэш Chromium/Electron без потери авторизации"
-        >
-          Кэш
-        </button>
-        <button
-          className="btn-ghost"
-          onClick={() => handleDuplicateProfile(p)}
-          disabled={busy}
-          title="Создать копию профиля в форме ниже"
-        >
-          Копия
-        </button>
-        <button
-          className="btn-ghost"
-          onClick={() => handleEditProfile(p)}
-          disabled={busy}
-          title="Редактировать профиль"
-        >
-          Ред.
-        </button>
-        <button
-          className="btn-ghost"
-          onClick={() => handleDelete(p.name)}
-          disabled={busy}
-          title="Удалить профиль"
-        >
-          ×
-        </button>
+          {menuOpen && (
+            <div
+              className="menu-dropdown"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {isRunning && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuFor(null);
+                    handleFocus(p.name);
+                  }}
+                  title="Переключиться к открытому окну этого профиля"
+                >
+                  Фокус на окне
+                </button>
+              )}
+              {p.mostlogin_profile_id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuFor(null);
+                    handleCloseMostLogin(p.name);
+                  }}
+                  title={`Закрыть окно этого профиля в ${cardMeta.label}`}
+                >
+                  Закрыть {cardMeta.label}
+                </button>
+              )}
+              {p.proxy && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuFor(null);
+                    handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name);
+                  }}
+                  disabled={testingKey !== null}
+                  title="Проверить подключение, внешний IP и страну прокси"
+                >
+                  {isTestingThis ? "Проверка прокси..." : "Тест прокси"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuFor(null);
+                  handleOpenHandoff(p.name);
+                }}
+                title="Эстафета: перенести контекст или ветку в другой аккаунт"
+              >
+                Эстафета / перенос ветки
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuFor(null);
+                  handleClearCache(p.name);
+                }}
+                title="Очистить кэш Chromium/Electron без потери авторизации"
+              >
+                Очистить кэш
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuFor(null);
+                  handleDuplicateProfile(p);
+                }}
+                title="Создать копию профиля в форме"
+              >
+                Дублировать профиль
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenuFor(null);
+                  handleEditProfile(p);
+                }}
+                title="Изменить имя, прокси, папку или настройки профиля"
+              >
+                Редактировать
+              </button>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  setOpenMenuFor(null);
+                  handleDelete(p.name);
+                }}
+                title="Удалить профиль из списка AntiPod"
+              >
+                Удалить профиль
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     );
   }

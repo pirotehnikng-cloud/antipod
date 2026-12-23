@@ -594,3 +594,56 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* Streamlined action dropdown menu (v2.5.0) */
+.menu-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.menu-trigger {
+  min-width: 32px;
+  padding: 6px 10px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.menu-dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  min-width: 215px;
+  background: #161b26;
+  border: 1px solid #2c3548;
+  border-radius: 10px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.menu-dropdown button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: #e6edf3;
+  cursor: pointer;
+}
+
+.menu-dropdown button:hover {
+  background: #232c3d;
+}
+
+.menu-dropdown button.danger {
+  color: #f87171;
+}
+
+.menu-dropdown button.danger:hover {
+  background: rgba(248, 113, 113, 0.14);
+}
