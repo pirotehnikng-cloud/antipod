@@ -945,10 +945,15 @@ pub fn copy_conversation_to_profile(
                         if let Ok(mut rows) = sel_stmt.query(params![conv_id]) {
                             while let Ok(Some(row)) = rows.next() {
                                 let mut values = Vec::with_capacity(cols.len());
-                                for idx in 0..cols.len() {
-                                    let v = row
-                                        .get::<_, rusqlite::types::Value>(idx)
-                                        .unwrap_or(rusqlite::types::Value::Null);
+                                for (idx, col_name) in cols.iter().enumerate() {
+                                    let v = if col_name.eq_ignore_ascii_case("app_data_dir") {
+                                        rusqlite::types::Value::Text(
+                                            dst_ag.to_string_lossy().to_string(),
+                                        )
+                                    } else {
+                                        row.get::<_, rusqlite::types::Value>(idx)
+                                            .unwrap_or(rusqlite::types::Value::Null)
+                                    };
                                     values.push(v);
                                 }
                                 let _ = dst_conn.execute(

@@ -509,7 +509,23 @@
       "Conversation Width": "Ширина диалога",
       "Wide": "Широкая",
       "Narrow": "Узкая",
-      "Accessibility": "Специальные возможности"
+      "Accessibility": "Специальные возможности",
+
+      // Sidebar filter/sort menu & Automations
+      "Group By": "Группировка",
+      "Sort By": "Сортировка",
+      "Status": "Статус",
+      "Project": "Проект",
+      "None": "Нет",
+      "Last Activity": "Последняя активность",
+      "Conversation": "Диалог",
+      "Archived Only": "Только архивные",
+      "Subtitles": "Подзаголовки",
+      "Full Response": "Полный ответ",
+      "Show Plugins": "Показывать плагины",
+      "Create with Prompt": "Создать по промпту",
+      "No automations yet": "Автоматизаций пока нет",
+      "+ Add automation": "+ Добавить автоматизацию"
     };
 
     const REGEX_RULES = [
@@ -543,7 +559,8 @@
       [/^(.+?)\s+High$/i, "$1 Высокий"],
       [/^(.+?)\s+Medium$/i, "$1 Средний"],
       [/^(.+?)\s+Low$/i, "$1 Низкий"],
-      [/^Hey\s+(.+?),\s*what should we build today\?$/i, "Привет, $1! Что создадим сегодня?"]
+      [/^Hey\s+(.+?),\s*what should we build today\?$/i, "Привет, $1! Что создадим сегодня?"],
+      [/^Good to see you,\s*(.+?)\.\s*What's next\?$/i, "Рады видеть, $1! Что дальше?"]
     ];
 
     function translateStr(raw) {
