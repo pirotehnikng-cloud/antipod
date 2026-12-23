@@ -890,6 +890,80 @@ pub fn copy_conversation_to_profile(
         copied += 1;
     }
 
+    // Also copy matching row(s) in conversation_summaries.db if present so Antigravity shows the branch in its sidebar
+    let src_sum_db = src_ag.join("conversation_summaries.db");
+    let dst_sum_db = dst_ag.join("conversation_summaries.db");
+    if src_sum_db.is_file() && dst_sum_db.is_file() {
+        if let Ok(src_conn) = Connection::open_with_flags(
+            &src_sum_db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) {
+            if let Ok(dst_conn) = Connection::open(&dst_sum_db) {
+                let _ = dst_conn.busy_timeout(std::time::Duration::from_secs(3));
+                let tables: Vec<String> = src_conn
+                    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+                    .and_then(|mut s| {
+                        let rows = s.query_map([], |r| r.get::<_, String>(0))?;
+                        Ok(rows.flatten().collect())
+                    })
+                    .unwrap_or_default();
+
+                for table in tables {
+                    let cols: Vec<String> = src_conn
+                        .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+                        .and_then(|mut s| {
+                            let rows = s.query_map([], |r| r.get::<_, String>(1))?;
+                            Ok(rows.flatten().collect())
+                        })
+                        .unwrap_or_default();
+                    let id_col = cols
+                        .iter()
+                        .find(|c| {
+                            let l = c.to_ascii_lowercase();
+                            l == "conversation_id" || l == "cascade_id" || l == "id"
+                        })
+                        .cloned();
+                    let Some(id_col) = id_col else {
+                        continue;
+                    };
+                    let col_list = cols
+                        .iter()
+                        .map(|c| format!("\"{c}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let placeholders = (1..=cols.len())
+                        .map(|i| format!("?{i}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let sel_sql = format!(
+                        "SELECT {col_list} FROM \"{table}\" WHERE \"{id_col}\" = ?1"
+                    );
+                    let ins_sql = format!(
+                        "INSERT OR REPLACE INTO \"{table}\" ({col_list}) VALUES ({placeholders})"
+                    );
+                    if let Ok(mut sel_stmt) = src_conn.prepare(&sel_sql) {
+                        if let Ok(mut rows) = sel_stmt.query(params![conv_id]) {
+                            while let Ok(Some(row)) = rows.next() {
+                                let mut values = Vec::with_capacity(cols.len());
+                                for idx in 0..cols.len() {
+                                    let v = row
+                                        .get::<_, rusqlite::types::Value>(idx)
+                                        .unwrap_or(rusqlite::types::Value::Null);
+                                    values.push(v);
+                                }
+                                let _ = dst_conn.execute(
+                                    &ins_sql,
+                                    rusqlite::params_from_iter(values.iter()),
+                                );
+                                copied += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Ok(copied)
 }
 

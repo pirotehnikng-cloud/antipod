@@ -1042,10 +1042,9 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+        .on_window_event(|_window, event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                // Close cleanly instead of hiding to tray so the process never hangs in background
             }
         })
         .invoke_handler(tauri::generate_handler![
