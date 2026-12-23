@@ -611,16 +611,52 @@ fn extract_conversation_title(conv_path: &Path, fallback_id: &str) -> (String, b
     (title, has_transcript, artifact_count)
 }
 
+fn read_annotation_title(antigravity_dir: &Path, conv_id: &str) -> Option<String> {
+    let pbtxt_path = antigravity_dir
+        .join("annotations")
+        .join(format!("{conv_id}.pbtxt"));
+    let raw = fs::read_to_string(&pbtxt_path).ok()?;
+    let start = raw.find("title:\"")? + "title:\"".len();
+    let bytes = raw.as_bytes();
+    let mut i = start;
+    let mut out = String::new();
+    while i < bytes.len() {
+        let ch = raw[i..].chars().next()?;
+        i += ch.len_utf8();
+        if ch == '\\' {
+            if let Some(esc) = raw[i..].chars().next() {
+                i += esc.len_utf8();
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'n' => out.push(' '),
+                    _ => out.push(esc),
+                }
+            }
+        } else if ch == '"' {
+            break;
+        } else {
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 pub fn list_profile_conversations(
     profiles_root: &Path,
     profile_name: &str,
 ) -> Vec<ConversationSummary> {
-    let brain_dir = profiles_root
+    let antigravity_dir = profiles_root
         .join(profile_name)
         .join("home")
         .join(".gemini")
-        .join("antigravity")
-        .join("brain");
+        .join("antigravity");
+    let brain_dir = antigravity_dir.join("brain");
 
     let mut convs = Vec::new();
     let Ok(entries) = fs::read_dir(&brain_dir) else {
@@ -642,7 +678,10 @@ pub fn list_profile_conversations(
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let (title, has_transcript, artifact_count) = extract_conversation_title(&p, &conv_id);
+        let (fallback_title, has_transcript, artifact_count) =
+            extract_conversation_title(&p, &conv_id);
+        let title =
+            read_annotation_title(&antigravity_dir, &conv_id).unwrap_or(fallback_title);
         convs.push(ConversationSummary {
             conversation_id: conv_id,
             title,
