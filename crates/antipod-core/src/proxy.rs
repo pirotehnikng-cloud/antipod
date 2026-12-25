@@ -154,6 +154,16 @@ pub fn mask_proxy_str(raw: Option<&str>) -> Option<String> {
 }
 
 pub fn test_proxy(upstream: &ProxyConfig) -> Result<ProxyTestResult, CoreError> {
+    match test_proxy_once(upstream) {
+        Ok(res) => Ok(res),
+        Err(first_err) => {
+            thread::sleep(Duration::from_millis(500));
+            test_proxy_once(upstream).map_err(|_| first_err)
+        }
+    }
+}
+
+fn test_proxy_once(upstream: &ProxyConfig) -> Result<ProxyTestResult, CoreError> {
     const CHECK_HOST: &str = "ip-api.com";
     const CHECK_PATH: &str = "/json/?fields=status,message,country,countryCode,city,query";
 

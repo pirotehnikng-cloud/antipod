@@ -5,7 +5,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
 type UiLayout = "grid" | "sidebar" | "table";
-type SidebarSection = "profiles" | "memory" | "antidetect" | "form" | "logs";
+type SidebarSection = "profiles" | "logs";
+type ProfileSort = "running" | "name" | "order";
 type AntidetectProvider =
   | "mostlogin"
   | "adspower"
@@ -183,12 +184,19 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("2.5.0");
+  const [appVersion, setAppVersion] = useState("2.6.0");
   const [uiLayout, setUiLayout] = useState<UiLayout>(() => {
     const saved = localStorage.getItem("antipod_ui_layout");
     return saved === "sidebar" || saved === "table" ? saved : "grid";
   });
+  const [profileSort, setProfileSort] = useState<ProfileSort>(() => {
+    const saved = localStorage.getItem("antipod_profile_sort");
+    return saved === "name" || saved === "order" ? saved : "running";
+  });
   const [openMenuFor, setOpenMenuFor] = useState<string | null>(null);
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showAntidetectModal, setShowAntidetectModal] = useState(false);
   const [sidebarSection, setSidebarSection] =
     useState<SidebarSection>("profiles");
   const [profileFilter, setProfileFilter] = useState("");
@@ -562,7 +570,6 @@ export default function App() {
 
   function handleDuplicateProfile(p: ProfileStatus) {
     setEditingOriginalName(null);
-    if (uiLayout === "sidebar") setSidebarSection("form");
     setNewName(`${p.name}-copy`);
     setNewMode(p.mode);
     setNewColor(p.titlebar_color);
@@ -572,14 +579,14 @@ export default function App() {
     setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
     setNewProxy(p.proxy ?? "");
+    setShowProfileModal(true);
     setStatusMsg(
-      `Копирование "${p.name}" — проверь имя и нажми «Сохранить»`
+      `Копирование "${p.name}" — проверьте имя и нажмите «Сохранить»`
     );
   }
 
   function handleEditProfile(p: ProfileStatus) {
     setEditingOriginalName(p.name);
-    if (uiLayout === "sidebar") setSidebarSection("form");
     setNewName(p.name);
     setNewMode(p.mode);
     setNewColor(p.titlebar_color);
@@ -589,9 +596,45 @@ export default function App() {
     setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
     setNewProxy(p.proxy ?? "");
-    setStatusMsg(
-      `Редактирование профиля "${p.name}" — внеси изменения в форме ниже и нажми «Сохранить»`
-    );
+    setShowProfileModal(true);
+    setStatusMsg(`Редактирование профиля "${p.name}"`);
+  }
+
+  function handleOpenNewProfileModal() {
+    setEditingOriginalName(null);
+    setNewName("");
+    setNewBrowserPath("");
+    setNewProfileProvider("");
+    setNewMostLoginId("");
+    setNewProxy("");
+    setShowProfileModal(true);
+  }
+
+  async function handleExportBackup() {
+    const dir = await open({ directory: true, multiple: false });
+    if (typeof dir !== "string") return;
+    setBusy(true);
+    try {
+      const msg = await invoke<string>("export_backup", { dirPath: dir });
+      setStatusMsg(msg);
+    } catch (err) {
+      setStatusMsg(`Ошибка бэкапа: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePrepareAntigravityUpdate() {
+    setBusy(true);
+    try {
+      const msg = await invoke<string>("prepare_antigravity_update");
+      setStatusMsg(msg);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка подготовки обновления: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleExportConfig() {
@@ -693,10 +736,7 @@ export default function App() {
   }
 
   async function handleOpenMemoryPanel() {
-    if (uiLayout === "sidebar") {
-      setSidebarSection("memory");
-    }
-    const next = uiLayout === "sidebar" ? true : !showMemoryPanel;
+    const next = !showMemoryPanel;
     setShowMemoryPanel(next);
     if (next) {
       try {
@@ -713,6 +753,11 @@ export default function App() {
         setStatusMsg(`Ошибка загрузки памяти: ${String(err)}`);
       }
     }
+  }
+
+  function handleSortChange(next: ProfileSort) {
+    setProfileSort(next);
+    localStorage.setItem("antipod_profile_sort", next);
   }
 
   async function handleReindexChats() {
@@ -989,6 +1034,7 @@ export default function App() {
       setNewProfileProvider("");
       setNewMostLoginId("");
       setNewProxy("");
+      setShowProfileModal(false);
       await refresh();
     } catch (err) {
       setStatusMsg(`Ошибка сохранения: ${String(err)}`);
@@ -1043,15 +1089,44 @@ export default function App() {
     }
   }
 
-  const filteredProfiles = profiles.filter((p) => {
-    const q = profileFilter.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      p.name.toLowerCase().includes(q) ||
-      p.default_project.toLowerCase().includes(q) ||
-      (p.proxy_display ?? "").toLowerCase().includes(q)
-    );
-  });
+  const duplicateRunningProxies = (() => {
+    const counts = new Map<string, number>();
+    for (const p of profiles) {
+      if (p.pid !== null && p.proxy && p.proxy.trim()) {
+        const key = p.proxy.trim().toLowerCase();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+    const dups = new Set<string>();
+    for (const [k, c] of counts.entries()) {
+      if (c > 1) dups.add(k);
+    }
+    return dups;
+  })();
+
+  const filteredProfiles = profiles
+    .filter((p) => {
+      const q = profileFilter.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.default_project.toLowerCase().includes(q) ||
+        (p.proxy_display ?? "").toLowerCase().includes(q)
+      );
+    })
+    .slice()
+    .sort((a, b) => {
+      if (profileSort === "running") {
+        const ar = a.pid !== null ? 0 : 1;
+        const br = b.pid !== null ? 0 : 1;
+        if (ar !== br) return ar - br;
+        return a.name.localeCompare(b.name, "ru");
+      }
+      if (profileSort === "name") {
+        return a.name.localeCompare(b.name, "ru");
+      }
+      return 0;
+    });
 
   function renderProfileActions(p: ProfileStatus) {
     const isRunning = p.pid !== null;
@@ -1281,54 +1356,161 @@ export default function App() {
       {statusMsg && <div className="status">{statusMsg}</div>}
 
       <div className="toolbar">
-        <button type="button" onClick={handleLaunchAll} disabled={busy}>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick={handleOpenNewProfileModal}
+          disabled={busy}
+          title="Создать новый изолированный профиль Antigravity"
+        >
+          + Профиль
+        </button>
+        <button
+          type="button"
+          onClick={handleLaunchAll}
+          disabled={busy}
+          title="Запустить все остановленные профили"
+        >
           Запустить все
         </button>
-        <button type="button" onClick={handleStopAll} disabled={busy}>
-          Остановить все
-        </button>
         <button
           type="button"
-          onClick={handleTestAllProxies}
-          disabled={busy || testingKey !== null}
-        >
-          Тест всех прокси
-        </button>
-        <button type="button" onClick={handleExportConfig} disabled={busy}>
-          Экспорт
-        </button>
-        <button type="button" onClick={handleImportConfig} disabled={busy}>
-          Импорт
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowSystemImport(true)}
+          onClick={handleStopAll}
           disabled={busy}
-          title="Перенести основной аккаунт Antigravity из системы в AntiPod"
+          title="Остановить все запущенные окна Antigravity"
         >
-          Импорт из системы
-        </button>
-        <button
-          type="button"
-          onClick={handleCheckUpdates}
-          disabled={checkingUpdate}
-        >
-          {checkingUpdate ? "Проверка..." : "Обновления"}
+          Остановить все
         </button>
         <button
           type="button"
           className={showMemoryPanel ? "btn-primary" : ""}
           onClick={handleOpenMemoryPanel}
+          title="Общая память профилей, поиск по чатам и русификация IDE"
         >
-          Память и поиск
+          Память и русификация
         </button>
         <button
           type="button"
-          className="btn-ghost"
-          onClick={() => setShowLogs((prev) => !prev)}
+          onClick={() => setShowAntidetectModal(true)}
+          disabled={busy}
+          title="Подключение локального API антидетект-браузера (MostLogin, AdsPower, Dolphin и др.)"
         >
-          {showLogs ? `Скрыть журнал (${logs.length})` : `Журнал (${logs.length})`}
+          Антидетект API
         </button>
+        <div className="menu-wrap">
+          <button
+            type="button"
+            onClick={() => setShowToolsMenu((prev) => !prev)}
+            disabled={busy}
+            title="Дополнительные инструменты, обновления, бэкап и импорт"
+          >
+            Инструменты ▾
+          </button>
+          {showToolsMenu && (
+            <>
+              <div
+                className="menu-backdrop"
+                onClick={() => setShowToolsMenu(false)}
+              />
+              <div className="menu-dropdown">
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: "#94a3b8",
+                    padding: "4px 10px 6px",
+                    borderBottom: "1px solid #232c3d",
+                    marginBottom: 4,
+                  }}
+                >
+                  Инструменты AntiPod
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    void handleTestAllProxies();
+                  }}
+                  disabled={testingKey !== null}
+                  title="Проверить подключение всех настроенных прокси"
+                >
+                  Тест всех прокси
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    void handlePrepareAntigravityUpdate();
+                  }}
+                  title="Закрыть все окна Antigravity, откатить патч RU и запустить установщик обновления"
+                >
+                  Обновить Antigravity (1 клик)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowSystemImport(true);
+                  }}
+                  title="Перенести основной аккаунт Antigravity из системы в AntiPod"
+                >
+                  Импорт из системы
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    void handleExportBackup();
+                  }}
+                  title="Сохранить резервную копию profiles.toml и базы памяти в выбранную папку"
+                >
+                  Бэкап (профили + память)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    void handleExportConfig();
+                  }}
+                  title="Экспортировать только profiles.toml"
+                >
+                  Экспорт конфига
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    void handleImportConfig();
+                  }}
+                  title="Импортировать профили из profiles.toml"
+                >
+                  Импорт конфига
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    void handleCheckUpdates();
+                  }}
+                  disabled={checkingUpdate}
+                  title="Проверить наличие новой версии AntiPod на GitHub"
+                >
+                  {checkingUpdate ? "Проверка обновлений..." : "Обновления AntiPod"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    setShowLogs((prev) => !prev);
+                  }}
+                  title="Показать или скрыть журнал событий"
+                >
+                  {showLogs ? `Скрыть журнал (${logs.length})` : `Журнал событий (${logs.length})`}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       <div className={uiLayout === "sidebar" ? "sidebar-shell" : ""}>
@@ -1343,27 +1525,24 @@ export default function App() {
             </button>
             <button
               type="button"
-              className={`sidebar-btn ${sidebarSection === "memory" ? "active" : ""}`}
-              onClick={() => {
-                setSidebarSection("memory");
-                if (!showMemoryPanel) void handleOpenMemoryPanel();
-              }}
+              className="sidebar-btn"
+              onClick={handleOpenMemoryPanel}
             >
-              Память и поиск
+              Память и русификация
             </button>
             <button
               type="button"
-              className={`sidebar-btn ${sidebarSection === "antidetect" ? "active" : ""}`}
-              onClick={() => setSidebarSection("antidetect")}
+              className="sidebar-btn"
+              onClick={() => setShowAntidetectModal(true)}
             >
               Антидетекты (API)
             </button>
             <button
               type="button"
-              className={`sidebar-btn ${sidebarSection === "form" ? "active" : ""}`}
-              onClick={() => setSidebarSection("form")}
+              className="sidebar-btn"
+              onClick={handleOpenNewProfileModal}
             >
-              {editingOriginalName ? "Редактирование" : "+ Добавить профиль"}
+              + Добавить профиль
             </button>
             <button
               type="button"
@@ -1378,16 +1557,27 @@ export default function App() {
         <div className={uiLayout === "sidebar" ? "sidebar-main" : ""}>
           {(uiLayout !== "sidebar" || sidebarSection === "profiles") && (
             <>
-              {uiLayout === "table" && (
-                <div className="form-row" style={{ marginBottom: 10 }}>
-                  <input
-                    type="text"
-                    value={profileFilter}
-                    onChange={(e) => setProfileFilter(e.target.value)}
-                    placeholder="Быстрый фильтр профилей по имени, папке или прокси..."
-                  />
-                </div>
-              )}
+              <div className="form-row" style={{ marginBottom: 12 }}>
+                <input
+                  type="text"
+                  value={profileFilter}
+                  onChange={(e) => setProfileFilter(e.target.value)}
+                  placeholder="Быстрый поиск по имени, папке или прокси..."
+                  title="Фильтрация списка профилей в реальном времени"
+                />
+                <select
+                  value={profileSort}
+                  onChange={(e) =>
+                    handleSortChange(e.target.value as ProfileSort)
+                  }
+                  title="Сортировка профилей"
+                  style={{ maxWidth: 210 }}
+                >
+                  <option value="running">Сначала запущенные</option>
+                  <option value="name">По алфавиту (А–Я)</option>
+                  <option value="order">По порядку в файле</option>
+                </select>
+              </div>
 
               {uiLayout === "table" ? (
                 <div className="profile-table">
@@ -1401,6 +1591,10 @@ export default function App() {
                   {filteredProfiles.map((p) => {
                     const isRunning = p.pid !== null;
                     const proxyBadge = proxyStatuses[p.name];
+                    const hasDuplicateProxy =
+                      isRunning &&
+                      !!p.proxy &&
+                      duplicateRunningProxies.has(p.proxy.trim().toLowerCase());
                     return (
                       <div className="profile-table-row" key={p.name}>
                         <span className="card-title">
@@ -1420,6 +1614,7 @@ export default function App() {
                               ? `✓ ${proxyBadge.text}`
                               : `✕ ${proxyBadge.text}`
                             : p.proxy_display ?? "—"}
+                          {hasDuplicateProxy ? " · ⚠ общий прокси" : ""}
                         </span>
                         <span className={isRunning ? "pill running" : "pill stopped"}>
                           {isRunning ? `${p.ram_mb ?? 0} MB` : "Стоп"}
@@ -1435,6 +1630,10 @@ export default function App() {
                     const isRunning = p.pid !== null;
                     const cardMeta = providerMeta(p.antidetect_provider ?? provider);
                     const proxyBadge = proxyStatuses[p.name];
+                    const hasDuplicateProxy =
+                      isRunning &&
+                      !!p.proxy &&
+                      duplicateRunningProxies.has(p.proxy.trim().toLowerCase());
                     return (
                       <div className="card" key={p.name}>
                         <div className="card-head">
@@ -1489,6 +1688,14 @@ export default function App() {
                                 : `✕ ${proxyBadge.text}`}
                             </div>
                           )}
+                          {hasDuplicateProxy && (
+                            <div
+                              className="proxy-badge warn"
+                              title="Этот же прокси сейчас используется другим запущенным профилем — возможны обрывы или общий IP"
+                            >
+                              ⚠ Общий прокси с другим запущенным профилем
+                            </div>
+                          )}
                         </div>
 
                         {renderProfileActions(p)}
@@ -1500,220 +1707,271 @@ export default function App() {
             </>
           )}
 
-      {(uiLayout !== "sidebar" || sidebarSection === "antidetect") && (
-      <section className="add-form">
-        <h2>Антидетект-браузер (Local API)</h2>
-        <div className="form-row">
-          <select
-            value={provider}
-            onChange={(e) =>
-              handleProviderChange(e.target.value as AntidetectProvider)
-            }
-            title="Выберите антидетект-браузер"
+      {showAntidetectModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowAntidetectModal(false)}
+        >
+          <section
+            className="modal-card"
+            style={{ maxWidth: 680 }}
+            onClick={(e) => e.stopPropagation()}
           >
-            {ANTIDETECT_PROVIDERS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={mlApiUrl}
-            onChange={(e) => setMlApiUrl(e.target.value)}
-            placeholder={providerMeta(provider).defaultUrl}
-          />
-          <input
-            type="password"
-            value={mlApiToken}
-            onChange={(e) => setMlApiToken(e.target.value)}
-            placeholder="API-токен (если требуется, например Bearer xxx)"
-          />
-          <button
-            type="button"
-            onClick={handleSaveMostLogin}
-            disabled={mlLoading}
-          >
-            Сохранить API
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={handleLoadMostLoginProfiles}
-            disabled={mlLoading}
-          >
-            {mlLoading ? "Загрузка..." : "Загрузить профили"}
-          </button>
+            <div className="modal-head">
+              <h2>Антидетект-браузер (Local API)</h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowAntidetectModal(false)}
+                title="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+            <div className="form-row">
+              <select
+                value={provider}
+                onChange={(e) =>
+                  handleProviderChange(e.target.value as AntidetectProvider)
+                }
+                title="Выберите антидетект-браузер"
+              >
+                {ANTIDETECT_PROVIDERS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={mlApiUrl}
+                onChange={(e) => setMlApiUrl(e.target.value)}
+                placeholder={providerMeta(provider).defaultUrl}
+              />
+            </div>
+            <div className="form-row" style={{ marginTop: 8 }}>
+              <input
+                type="password"
+                value={mlApiToken}
+                onChange={(e) => setMlApiToken(e.target.value)}
+                placeholder="API-токен (если требуется, например Bearer xxx)"
+              />
+              <button
+                type="button"
+                onClick={handleSaveMostLogin}
+                disabled={mlLoading}
+              >
+                Сохранить API
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={handleLoadMostLoginProfiles}
+                disabled={mlLoading}
+              >
+                {mlLoading ? "Загрузка..." : "Загрузить профили"}
+              </button>
+            </div>
+          </section>
         </div>
-      </section>
       )}
 
-      {(uiLayout !== "sidebar" || sidebarSection === "form") && (
-      <form className="add-form" onSubmit={handleAddProfile}>
-        <h2>
-          {editingOriginalName
-            ? `Редактирование профиля "${editingOriginalName}"`
-            : "Добавить или обновить профиль"}
-        </h2>
-        <div className="form-row">
-          <input
-            type="text"
-            placeholder="Имя (например, client-1)"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            required
-          />
-          <select
-            value={newMode}
-            onChange={(e) => setNewMode(e.target.value as LaunchMode)}
+      {showProfileModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowProfileModal(false)}
+        >
+          <form
+            className="modal-card"
+            style={{ maxWidth: 720 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleAddProfile}
           >
-            <option value="ide">IDE</option>
-            <option value="app">Standalone App</option>
-          </select>
-          <input
-            type="text"
-            value={newChromeProfile}
-            onChange={(e) => setNewChromeProfile(e.target.value)}
-            placeholder="Профиль Chrome (опц.)"
-          />
-          <input
-            type="color"
-            value={newColor}
-            onChange={(e) => setNewColor(e.target.value)}
-            title="Цвет заголовка окна"
-          />
-        </div>
-        <div className="form-row">
-          <select
-            value={newProfileProvider}
-            onChange={(e) =>
-              setNewProfileProvider(
-                e.target.value as "" | AntidetectProvider
-              )
-            }
-            title="Антидетект-браузер для этого профиля"
-          >
-            <option value="">
-              Антидетект: По умолчанию ({providerMeta(provider).label})
-            </option>
-            {ANTIDETECT_PROVIDERS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="text"
-            value={newMostLoginId}
-            onChange={(e) => setNewMostLoginId(e.target.value)}
-            placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (опц.) — запускает профиль через Local API`}
-          />
-          {mlProfiles.length > 0 && (
-            <select
-              value={newMostLoginId}
-              onChange={(e) => setNewMostLoginId(e.target.value)}
-              title={`Выбрать профиль из загруженного списка ${providerMeta(provider).label}`}
-            >
-              <option value="">
-                -- Выбрать из {providerMeta(provider).label} --
-              </option>
-              {mlProfiles.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.id.slice(0, 8)}...)
+            <div className="modal-head">
+              <h2>
+                {editingOriginalName
+                  ? `Редактирование профиля "${editingOriginalName}"`
+                  : "Добавить профиль"}
+              </h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowProfileModal(false)}
+                title="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+            <div className="form-row">
+              <input
+                type="text"
+                placeholder="Имя (например, client-1)"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                required
+              />
+              <select
+                value={newMode}
+                onChange={(e) => setNewMode(e.target.value as LaunchMode)}
+              >
+                <option value="ide">IDE</option>
+                <option value="app">Standalone App</option>
+              </select>
+              <input
+                type="text"
+                value={newChromeProfile}
+                onChange={(e) => setNewChromeProfile(e.target.value)}
+                placeholder="Профиль Chrome (опц.)"
+              />
+              <input
+                type="color"
+                value={newColor}
+                onChange={(e) => setNewColor(e.target.value)}
+                title="Цвет заголовка окна"
+              />
+            </div>
+            <div className="form-row">
+              <select
+                value={newProfileProvider}
+                onChange={(e) =>
+                  setNewProfileProvider(
+                    e.target.value as "" | AntidetectProvider
+                  )
+                }
+                title="Антидетект-браузер для этого профиля"
+              >
+                <option value="">
+                  Антидетект: По умолчанию ({providerMeta(provider).label})
                 </option>
-              ))}
-            </select>
-          )}
-          {newMostLoginId && (
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setNewMostLoginId("")}
-              title="Отвязать профиль MostLogin"
-            >
-              ×
-            </button>
-          )}
+                {ANTIDETECT_PROVIDERS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={newMostLoginId}
+                onChange={(e) => setNewMostLoginId(e.target.value)}
+                placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (опц.) — запускает профиль через Local API`}
+              />
+              {mlProfiles.length > 0 && (
+                <select
+                  value={newMostLoginId}
+                  onChange={(e) => setNewMostLoginId(e.target.value)}
+                  title={`Выбрать профиль из загруженного списка ${providerMeta(provider).label}`}
+                >
+                  <option value="">
+                    -- Выбрать из {providerMeta(provider).label} --
+                  </option>
+                  {mlProfiles.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.id.slice(0, 8)}...)
+                    </option>
+                  ))}
+                </select>
+              )}
+              {newMostLoginId && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setNewMostLoginId("")}
+                  title="Отвязать профиль антидетекта"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <div className="form-row">
+              <input
+                type="text"
+                value={newBrowserPath}
+                onChange={(e) => setNewBrowserPath(e.target.value)}
+                placeholder="Браузер по умолчанию (опц.): путь к .exe, если не используется Local API"
+              />
+              <button type="button" onClick={handlePickBrowser}>
+                Выбрать .exe
+              </button>
+              {newBrowserPath && (
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setNewBrowserPath("")}
+                  title="Сбросить на автопоиск браузера"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            <div className="form-row">
+              <input
+                type="text"
+                value={newProxy}
+                onChange={(e) => setNewProxy(e.target.value)}
+                placeholder="Прокси (опц.): http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  handleTestProxy(newProxy, "form", newName.trim() || "форма")
+                }
+                disabled={!newProxy.trim() || testingKey !== null}
+                title="Проверить прокси до сохранения профиля"
+              >
+                {testingKey === "form" ? "Проверка..." : "Тест прокси"}
+              </button>
+            </div>
+            <div className="form-row">
+              <input
+                type="text"
+                value={newProject}
+                onChange={(e) => setNewProject(e.target.value)}
+                placeholder="Путь к папке проекта"
+              />
+              <button type="button" onClick={handlePickFolder}>
+                Выбрать папку
+              </button>
+              <button type="submit" className="btn-primary" disabled={busy}>
+                {editingOriginalName ? "Обновить" : "Сохранить"}
+              </button>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  setEditingOriginalName(null);
+                  setShowProfileModal(false);
+                }}
+                disabled={busy}
+              >
+                Отмена
+              </button>
+            </div>
+          </form>
         </div>
-        <div className="form-row">
-          <input
-            type="text"
-            value={newBrowserPath}
-            onChange={(e) => setNewBrowserPath(e.target.value)}
-            placeholder="Браузер по умолчанию (опц.): путь к .exe, если не используется MostLogin API"
-          />
-          <button type="button" onClick={handlePickBrowser}>
-            Выбрать .exe
-          </button>
-          {newBrowserPath && (
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setNewBrowserPath("")}
-              title="Сбросить на автопоиск браузера"
-            >
-              ×
-            </button>
-          )}
-        </div>
-        <div className="form-row">
-          <input
-            type="text"
-            value={newProxy}
-            onChange={(e) => setNewProxy(e.target.value)}
-            placeholder="Прокси (опц.): http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
-          />
-          <button
-            type="button"
-            onClick={() =>
-              handleTestProxy(newProxy, "form", newName.trim() || "форма")
-            }
-            disabled={!newProxy.trim() || testingKey !== null}
-            title="Проверить прокси до сохранения профиля"
-          >
-            {testingKey === "form" ? "Проверка..." : "Тест прокси"}
-          </button>
-        </div>
-        <div className="form-row">
-          <input
-            type="text"
-            value={newProject}
-            onChange={(e) => setNewProject(e.target.value)}
-            placeholder="Путь к папке проекта"
-          />
-          <button type="button" onClick={handlePickFolder}>
-            Выбрать папку
-          </button>
-          <button type="submit" className="btn-primary" disabled={busy}>
-            {editingOriginalName ? "Обновить" : "Сохранить"}
-          </button>
-          {editingOriginalName && (
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => {
-                setEditingOriginalName(null);
-                setNewName("");
-                setNewBrowserPath("");
-                setNewProfileProvider("");
-                setNewMostLoginId("");
-                setNewProxy("");
-              }}
-              disabled={busy}
-            >
-              Отмена
-            </button>
-          )}
-        </div>
-      </form>
       )}
 
-      {((uiLayout === "sidebar" && sidebarSection === "memory") ||
-        (uiLayout !== "sidebar" && showMemoryPanel)) && (
-        <section className="add-form">
-          <div className="log-head">
-            <h2>Память, поиск по чатам и русификация IDE</h2>
-            <div className="card-actions">
+      {showMemoryPanel && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowMemoryPanel(false)}
+        >
+          <section
+            className="modal-card"
+            style={{ maxWidth: 760 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-head">
+              <h2>Память, поиск по чатам и русификация IDE</h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowMemoryPanel(false)}
+                title="Закрыть"
+              >
+                ×
+              </button>
+            </div>
+            <div className="card-actions" style={{ marginBottom: 12 }}>
               <button
                 type="button"
                 className={memoryTab === "search" ? "btn-primary" : ""}
@@ -1736,7 +1994,6 @@ export default function App() {
                 MCP и Русификация
               </button>
             </div>
-          </div>
 
           {memoryTab === "search" && (
             <div>
@@ -1942,6 +2199,7 @@ export default function App() {
             </div>
           )}
         </section>
+        </div>
       )}
 
       {((uiLayout === "sidebar" && sidebarSection === "logs") ||

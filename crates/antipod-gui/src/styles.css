@@ -656,3 +656,9 @@ button:disabled {
 .menu-dropdown button.danger:hover {
   background: rgba(248, 113, 113, 0.14);
 }
+
+.proxy-badge.warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}

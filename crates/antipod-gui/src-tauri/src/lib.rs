@@ -929,6 +929,93 @@ fn set_autostart(enabled: bool, app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn export_backup(dir_path: String, state: State<'_, AppState>) -> Result<String, String> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dest = std::path::PathBuf::from(&dir_path).join(format!("antipod-backup-{stamp}"));
+    std::fs::create_dir_all(&dest).map_err(|e| format!("Не удалось создать папку бэкапа: {e}"))?;
+
+    let mut copied = Vec::new();
+    if let Ok(cfg_path) = antipod_core::config_path() {
+        if cfg_path.is_file() {
+            std::fs::copy(&cfg_path, dest.join("profiles.toml"))
+                .map_err(|e| format!("Ошибка копирования profiles.toml: {e}"))?;
+            copied.push("profiles.toml");
+        }
+    }
+    if let Ok(mem_path) = antipod_core::memory::memory_db_path() {
+        if mem_path.is_file() {
+            std::fs::copy(&mem_path, dest.join("antipod_memory.db"))
+                .map_err(|e| format!("Ошибка копирования antipod_memory.db: {e}"))?;
+            copied.push("antipod_memory.db");
+        }
+    }
+    let summary = format!(
+        "Бэкап сохранён в {} ({})",
+        dest.display(),
+        if copied.is_empty() {
+            "файлы не найдены".to_string()
+        } else {
+            copied.join(", ")
+        }
+    );
+    append_log(&state, &summary);
+    Ok(summary)
+}
+
+#[tauri::command]
+fn prepare_antigravity_update(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    stop_all_instances(&app);
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/IM", "Antigravity.exe"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let st = antipod_core::russian_patch_status(cfg.exe_path.as_ref());
+    if st.patched {
+        let _ = antipod_core::remove_russian_patch(cfg.exe_path.as_ref());
+        append_log(&state, "Патч русификации откачен перед обновлением Antigravity");
+    }
+
+    if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+        let base = std::path::PathBuf::from(local_app).join("antigravity-updater");
+        let pending = base.join("pending").join("Antigravity-x64.exe");
+        let fallback = base.join("installer.exe");
+        let installer = if pending.is_file() {
+            Some(pending)
+        } else if fallback.is_file() {
+            Some(fallback)
+        } else {
+            None
+        };
+        if let Some(exe) = installer {
+            std::process::Command::new(&exe)
+                .spawn()
+                .map_err(|e| format!("Не удалось запустить установщик {}: {e}", exe.display()))?;
+            let msg = format!(
+                "Процессы закрыты, патч откачен и запущен установщик {}. После установки включите патч RU снова.",
+                exe.file_name().and_then(|n| n.to_str()).unwrap_or("Antigravity")
+            );
+            append_log(&state, &msg);
+            return Ok(msg);
+        }
+    }
+
+    let msg = "Все процессы Antigravity закрыты и патч RU откачен. Теперь можно запускать обновление Antigravity.".to_string();
+    append_log(&state, &msg);
+    Ok(msg)
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -1065,6 +1152,8 @@ pub fn run() {
             clear_profile_cache,
             export_config,
             import_config,
+            export_backup,
+            prepare_antigravity_update,
             import_system_profile,
             get_logs,
             clear_logs,
