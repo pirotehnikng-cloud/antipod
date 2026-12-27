@@ -38,6 +38,8 @@ pub struct ProfileConfig {
     pub mostlogin_profile_id: Option<String>,
     #[serde(default)]
     pub proxy: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +98,7 @@ impl Default for AppConfig {
                     antidetect_provider: None,
                     mostlogin_profile_id: None,
                     proxy: None,
+                    tags: Vec::new(),
                 },
                 ProfileConfig {
                     name: "work".to_string(),
@@ -107,6 +110,7 @@ impl Default for AppConfig {
                     antidetect_provider: None,
                     mostlogin_profile_id: None,
                     proxy: None,
+                    tags: Vec::new(),
                 },
             ],
         }

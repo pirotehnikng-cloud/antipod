@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -54,6 +54,10 @@ interface ProfileStatus {
   mostlogin_profile_id: string | null;
   proxy: string | null;
   proxy_display: string | null;
+  tags: string[];
+  conversations_count: number;
+  last_active_at: number | null;
+  recent_turns_5h: number;
 }
 
 interface ProxyStatusBadge {
@@ -65,6 +69,16 @@ interface UpdateCheckInfo {
   latest: string;
   url: string;
   hasUpdate: boolean;
+  portableZipUrl?: string;
+}
+
+function formatRelativeTime(ts: number | null): string {
+  if (!ts || ts <= 0) return "нет истории";
+  const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  if (diff < 60) return "только что";
+  if (diff < 3600) return `${Math.floor(diff / 60)}м назад`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)}ч назад`;
+  return `${Math.floor(diff / 86400)}д назад`;
 }
 
 interface SystemImportStats {
@@ -184,7 +198,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("2.6.0");
+  const [appVersion, setAppVersion] = useState("2.7.0");
   const [uiLayout, setUiLayout] = useState<UiLayout>(() => {
     const saved = localStorage.getItem("antipod_ui_layout");
     return saved === "sidebar" || saved === "table" ? saved : "grid";
@@ -193,6 +207,13 @@ export default function App() {
     const saved = localStorage.getItem("antipod_profile_sort");
     return saved === "name" || saved === "order" ? saved : "running";
   });
+  const [selectedTag, setSelectedTag] = useState<string>("");
+  const [watchMode, setWatchMode] = useState<boolean>(() => {
+    return localStorage.getItem("antipod_watch_mode") === "1";
+  });
+  const prevRunningRef = useRef<Record<string, boolean>>({});
+  const manualStopRef = useRef<Set<string>>(new Set());
+  const [selfUpdating, setSelfUpdating] = useState(false);
   const [openMenuFor, setOpenMenuFor] = useState<string | null>(null);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
@@ -251,9 +272,26 @@ export default function App() {
   >("");
   const [newMostLoginId, setNewMostLoginId] = useState("");
   const [newProxy, setNewProxy] = useState("");
+  const [newTags, setNewTags] = useState("");
   const [editingOriginalName, setEditingOriginalName] = useState<string | null>(
     null
   );
+
+  function notifyUser(title: string, body: string) {
+    setStatusMsg(`${title}: ${body}`);
+    void invoke("add_log", { message: `${title}: ${body}` });
+    if (typeof Notification !== "undefined") {
+      if (Notification.permission === "granted") {
+        new Notification(title, { body });
+      } else if (Notification.permission === "default") {
+        void Notification.requestPermission().then((perm) => {
+          if (perm === "granted") {
+            new Notification(title, { body });
+          }
+        });
+      }
+    }
+  }
 
   async function refresh() {
     try {
@@ -264,6 +302,21 @@ export default function App() {
         invoke<string | null>("poll_oauth_notice"),
         invoke<string[]>("get_logs"),
       ]);
+      for (const p of list) {
+        const wasRunning = prevRunningRef.current[p.name];
+        const isRunning = p.pid !== null;
+        if (wasRunning && !isRunning) {
+          if (manualStopRef.current.has(p.name)) {
+            manualStopRef.current.delete(p.name);
+          } else if (watchMode) {
+            notifyUser(
+              `Профиль "${p.name}" остановился`,
+              "Процесс Antigravity неожиданно завершился."
+            );
+          }
+        }
+        prevRunningRef.current[p.name] = isRunning;
+      }
       setProfiles(list);
       setAutostart(auto);
       setInterceptOauth(intercept);
@@ -340,12 +393,14 @@ export default function App() {
   }
 
   async function handleStop(name: string) {
+    manualStopRef.current.add(name);
     setBusy(true);
     try {
       await invoke("stop_profile", { name });
       setStatusMsg(`Профиль "${name}" остановлен`);
       await refresh();
     } catch (err) {
+      manualStopRef.current.delete(name);
       setStatusMsg(`Ошибка остановки: ${String(err)}`);
     } finally {
       setBusy(false);
@@ -543,6 +598,7 @@ export default function App() {
     setBusy(true);
     try {
       for (const p of running) {
+        manualStopRef.current.add(p.name);
         await invoke("stop_profile", { name: p.name });
       }
       setStatusMsg(`Остановлено профилей: ${running.length}`);
@@ -579,6 +635,7 @@ export default function App() {
     setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
     setNewProxy(p.proxy ?? "");
+    setNewTags((p.tags ?? []).join(", "));
     setShowProfileModal(true);
     setStatusMsg(
       `Копирование "${p.name}" — проверьте имя и нажмите «Сохранить»`
@@ -596,6 +653,7 @@ export default function App() {
     setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
     setNewProxy(p.proxy ?? "");
+    setNewTags((p.tags ?? []).join(", "));
     setShowProfileModal(true);
     setStatusMsg(`Редактирование профиля "${p.name}"`);
   }
@@ -607,7 +665,30 @@ export default function App() {
     setNewProfileProvider("");
     setNewMostLoginId("");
     setNewProxy("");
+    setNewTags("");
     setShowProfileModal(true);
+  }
+
+  async function handleHideToTray() {
+    try {
+      await invoke("hide_to_tray");
+    } catch (err) {
+      setStatusMsg(`Не удалось свернуть в трей: ${String(err)}`);
+    }
+  }
+
+  function handleToggleWatchMode() {
+    const next = !watchMode;
+    setWatchMode(next);
+    localStorage.setItem("antipod_watch_mode", next ? "1" : "0");
+    if (next && typeof Notification !== "undefined" && Notification.permission === "default") {
+      void Notification.requestPermission();
+    }
+    setStatusMsg(
+      next
+        ? "Умный мониторинг включён: уведомим при сбое профиля или падении прокси"
+        : "Умный мониторинг выключен"
+    );
   }
 
   async function handleExportBackup() {
@@ -681,6 +762,7 @@ export default function App() {
       const data = (await resp.json()) as {
         tag_name?: string;
         html_url?: string;
+        assets?: { name?: string; browser_download_url?: string }[];
       };
       const latest = (data.tag_name ?? "").replace(/^v/i, "").trim();
       const current = appVersion.replace(/^v/i, "").trim();
@@ -688,16 +770,39 @@ export default function App() {
       const url =
         data.html_url ||
         "https://github.com/pirotehnikng-cloud/antipod/releases/latest";
-      setUpdateInfo({ latest: latest || current, url, hasUpdate });
+      const portableAsset = (data.assets ?? []).find((a) =>
+        (a.name ?? "").toLowerCase().includes("portable.zip")
+      );
+      setUpdateInfo({
+        latest: latest || current,
+        url,
+        hasUpdate,
+        portableZipUrl: portableAsset?.browser_download_url,
+      });
       const msg = hasUpdate
         ? `Доступно обновление AntiPod v${latest} (текущая v${current})`
         : `Установлена актуальная версия AntiPod v${current}`;
       setStatusMsg(msg);
+      if (hasUpdate) setShowAbout(true);
       void invoke("add_log", { message: msg });
     } catch (err) {
       setStatusMsg(`Не удалось проверить обновления: ${String(err)}`);
     } finally {
       setCheckingUpdate(false);
+    }
+  }
+
+  async function handleSelfUpdateAntipod() {
+    if (!updateInfo?.portableZipUrl) return;
+    setSelfUpdating(true);
+    setStatusMsg("Скачиваем обновление и перезапускаем AntiPod...");
+    try {
+      await invoke("self_update_antipod", {
+        downloadUrl: updateInfo.portableZipUrl,
+      });
+    } catch (err) {
+      setStatusMsg(`Ошибка автообновления: ${String(err)}`);
+      setSelfUpdating(false);
     }
   }
 
@@ -1021,6 +1126,10 @@ export default function App() {
           antidetectProvider: newProfileProvider || null,
           mostloginProfileId: newMostLoginId.trim() || null,
           proxy: newProxy.trim() || null,
+          tags: newTags
+            .split(",")
+            .map((t) => t.trim())
+            .filter(Boolean),
         },
       });
       setStatusMsg(
@@ -1034,6 +1143,7 @@ export default function App() {
       setNewProfileProvider("");
       setNewMostLoginId("");
       setNewProxy("");
+      setNewTags("");
       setShowProfileModal(false);
       await refresh();
     } catch (err) {
@@ -1104,14 +1214,28 @@ export default function App() {
     return dups;
   })();
 
+  const allTags = (() => {
+    const set = new Set<string>();
+    for (const p of profiles) {
+      for (const t of p.tags ?? []) {
+        if (t.trim()) set.add(t.trim());
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
+  })();
+
   const filteredProfiles = profiles
     .filter((p) => {
+      if (selectedTag && !(p.tags ?? []).includes(selectedTag)) {
+        return false;
+      }
       const q = profileFilter.trim().toLowerCase();
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
         p.default_project.toLowerCase().includes(q) ||
-        (p.proxy_display ?? "").toLowerCase().includes(q)
+        (p.proxy_display ?? "").toLowerCase().includes(q) ||
+        (p.tags ?? []).some((t) => t.toLowerCase().includes(q))
       );
     })
     .slice()
@@ -1127,6 +1251,58 @@ export default function App() {
       }
       return 0;
     });
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
+      const num = Number(e.key);
+      if (num >= 1 && num <= 9) {
+        const target = filteredProfiles[num - 1];
+        if (!target) return;
+        e.preventDefault();
+        if (target.pid !== null) {
+          void handleFocus(target.name);
+        } else {
+          void handleLaunch(target.name);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  useEffect(() => {
+    if (!watchMode) return;
+    const timer = setInterval(() => {
+      const runningWithProxy = profiles.filter(
+        (p) => p.pid !== null && p.proxy && p.proxy.trim()
+      );
+      for (const p of runningWithProxy) {
+        void invoke<ProxyTestResult>("test_proxy_connection", {
+          proxy: p.proxy!.trim(),
+        })
+          .then((res) => {
+            const cityPart = res.city ? `, ${res.city}` : "";
+            setProxyStatuses((prev) => ({
+              ...prev,
+              [p.name]: {
+                ok: true,
+                text: `${res.ip} · ${res.country_code}${cityPart} · ${res.latency_ms} мс`,
+              },
+            }));
+          })
+          .catch((err) => {
+            const errStr = String(err);
+            setProxyStatuses((prev) => ({
+              ...prev,
+              [p.name]: { ok: false, text: errStr },
+            }));
+            notifyUser(`Упал прокси у "${p.name}"`, errStr);
+          });
+      }
+    }, 120_000);
+    return () => clearInterval(timer);
+  }, [watchMode, profiles]);
 
   function renderProfileActions(p: ProfileStatus) {
     const isRunning = p.pid !== null;
@@ -1339,6 +1515,14 @@ export default function App() {
             <option value="sidebar">Вид: Сайдбар</option>
             <option value="table">Вид: Таблица</option>
           </select>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={handleHideToTray}
+            title="Свернуть окно в системный трей (крестик × закрывает программу полностью)"
+          >
+            В трей
+          </button>
           <button onClick={handleOpenReleases} disabled={busy}>
             Релизы
           </button>
@@ -1490,6 +1674,18 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setShowToolsMenu(false);
+                    handleToggleWatchMode();
+                  }}
+                  title="Автоматически проверять прокси у запущенных профилей и уведомлять о сбоях"
+                >
+                  {watchMode
+                    ? "✓ Мониторинг прокси/сбоев: Вкл"
+                    : "Мониторинг прокси/сбоев: Выкл"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowToolsMenu(false);
                     void handleCheckUpdates();
                   }}
                   disabled={checkingUpdate}
@@ -1570,7 +1766,7 @@ export default function App() {
                   onChange={(e) =>
                     handleSortChange(e.target.value as ProfileSort)
                   }
-                  title="Сортировка профилей"
+                  title="Сортировка профилей (первые 9 доступны по Ctrl+1..9)"
                   style={{ maxWidth: 210 }}
                 >
                   <option value="running">Сначала запущенные</option>
@@ -1578,6 +1774,29 @@ export default function App() {
                   <option value="order">По порядку в файле</option>
                 </select>
               </div>
+              {allTags.length > 0 && (
+                <div className="tag-bar">
+                  <button
+                    type="button"
+                    className={`tag-chip ${selectedTag === "" ? "active" : ""}`}
+                    onClick={() => setSelectedTag("")}
+                  >
+                    Все ({profiles.length})
+                  </button>
+                  {allTags.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={`tag-chip ${selectedTag === tag ? "active" : ""}`}
+                      onClick={() =>
+                        setSelectedTag(selectedTag === tag ? "" : tag)
+                      }
+                    >
+                      #{tag}
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {uiLayout === "table" ? (
                 <div className="profile-table">
@@ -1588,7 +1807,7 @@ export default function App() {
                     <span>ОЗУ</span>
                     <span>Действия</span>
                   </div>
-                  {filteredProfiles.map((p) => {
+                  {filteredProfiles.map((p, idx) => {
                     const isRunning = p.pid !== null;
                     const proxyBadge = proxyStatuses[p.name];
                     const hasDuplicateProxy =
@@ -1603,6 +1822,14 @@ export default function App() {
                             style={{ backgroundColor: p.titlebar_color }}
                           />
                           <strong title={p.default_project}>{p.name}</strong>
+                          {idx < 9 && (
+                            <span
+                              className="hotkey-badge"
+                              title={`Ctrl+${idx + 1} — быстрый фокус или запуск`}
+                            >
+                              ^{idx + 1}
+                            </span>
+                          )}
                         </span>
                         <span className="badge">{p.mode.toUpperCase()}</span>
                         <span
@@ -1626,7 +1853,7 @@ export default function App() {
                 </div>
               ) : (
                 <section className="grid">
-                  {filteredProfiles.map((p) => {
+                  {filteredProfiles.map((p, idx) => {
                     const isRunning = p.pid !== null;
                     const cardMeta = providerMeta(p.antidetect_provider ?? provider);
                     const proxyBadge = proxyStatuses[p.name];
@@ -1644,6 +1871,14 @@ export default function App() {
                             />
                             <strong>{p.name}</strong>
                             <span className="badge">{p.mode.toUpperCase()}</span>
+                            {idx < 9 && (
+                              <span
+                                className="hotkey-badge"
+                                title={`Ctrl+${idx + 1} — быстрый фокус или запуск`}
+                              >
+                                Ctrl+{idx + 1}
+                              </span>
+                            )}
                           </div>
                           <span className={isRunning ? "pill running" : "pill stopped"}>
                             {isRunning
@@ -1656,6 +1891,30 @@ export default function App() {
                           <div className="card-path" title={p.default_project}>
                             {p.default_project}
                           </div>
+                          <div
+                            className="card-sub"
+                            title="Локальная статистика диалогов и активности за последние 5 часов"
+                          >
+                            Диалогов: {p.conversations_count} · За 5ч:{" "}
+                            <strong>{p.recent_turns_5h} шагов</strong> ·{" "}
+                            {formatRelativeTime(p.last_active_at)}
+                          </div>
+                          {(p.tags ?? []).length > 0 && (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 4,
+                                marginTop: 2,
+                              }}
+                            >
+                              {p.tags.map((tag) => (
+                                <span key={tag} className="tag-pill">
+                                  #{tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                           <div
                             className="card-sub"
                             title={
@@ -1920,6 +2179,15 @@ export default function App() {
               >
                 {testingKey === "form" ? "Проверка..." : "Тест прокси"}
               </button>
+            </div>
+            <div className="form-row">
+              <input
+                type="text"
+                value={newTags}
+                onChange={(e) => setNewTags(e.target.value)}
+                placeholder="Теги / группы через запятую (напр.: YouTube, Работа, Резерв)"
+                title="Теги для быстрой фильтрации профилей на главном экране"
+              />
             </div>
             <div className="form-row">
               <input
@@ -2428,6 +2696,19 @@ export default function App() {
               )}
             </div>
             <div className="modal-actions">
+              {updateInfo?.hasUpdate && updateInfo.portableZipUrl && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleSelfUpdateAntipod}
+                  disabled={selfUpdating}
+                  title="Скачать новый AntiPod.exe, заменить текущий и перезапустить программу"
+                >
+                  {selfUpdating
+                    ? "Обновление..."
+                    : `Обновить AntiPod до v${updateInfo.latest} (1 клик)`}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleCheckUpdates}

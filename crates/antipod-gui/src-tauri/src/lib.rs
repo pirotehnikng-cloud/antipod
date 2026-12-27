@@ -61,6 +61,10 @@ struct ProfileStatus {
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
     proxy_display: Option<String>,
+    tags: Vec<String>,
+    conversations_count: usize,
+    last_active_at: Option<i64>,
+    recent_turns_5h: usize,
 }
 
 #[derive(Serialize)]
@@ -83,6 +87,7 @@ struct SaveProfileInput {
     antidetect_provider: Option<antipod_core::AntidetectProvider>,
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
+    tags: Option<Vec<String>>,
 }
 
 fn open_url_in_browser(url: &str) -> Result<(), String> {
@@ -312,12 +317,14 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
     let mut running = state.running.lock().map_err(|e| e.to_string())?;
     let live = collect_live_metrics(&mut running);
 
+    let profiles_root = cfg.profiles_root.clone();
     Ok(cfg
         .profiles
         .into_iter()
         .map(|p| {
             let stats = live.get(&p.name).copied();
             let proxy_display = antipod_core::mask_proxy_str(p.proxy.as_deref());
+            let act = antipod_core::profile_activity_stats(&profiles_root, &p.name);
             ProfileStatus {
                 name: p.name,
                 mode: p.mode,
@@ -332,6 +339,10 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
                 mostlogin_profile_id: p.mostlogin_profile_id,
                 proxy: p.proxy,
                 proxy_display,
+                tags: p.tags,
+                conversations_count: act.conversations_count,
+                last_active_at: act.last_active_at,
+                recent_turns_5h: act.recent_turns_5h,
             }
         })
         .collect())
@@ -626,6 +637,7 @@ async fn import_system_profile(
             antidetect_provider: None,
             mostlogin_profile_id: None,
             proxy: None,
+            tags: Vec::new(),
         })
         .map_err(|e| e.to_string())?;
     }
@@ -709,6 +721,14 @@ fn save_profile(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let normalized_tags: Vec<String> = input
+        .tags
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
     antipod_core::update_or_rename_profile(
         input.original_name.as_deref(),
         ProfileConfig {
@@ -721,6 +741,7 @@ fn save_profile(
             antidetect_provider: input.antidetect_provider,
             mostlogin_profile_id: normalized_ml_id,
             proxy: normalized_proxy.clone(),
+            tags: normalized_tags,
         },
     )
     .map_err(|e| e.to_string())?;
@@ -1016,6 +1037,88 @@ fn prepare_antigravity_update(app: AppHandle, state: State<'_, AppState>) -> Res
 }
 
 #[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(true);
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn self_update_antipod(download_url: String, app: AppHandle) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (download_url, app);
+        return Err("Самообновление поддерживается только на Windows".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let trimmed = download_url.trim();
+        if !trimmed.starts_with("https://github.com/pirotehnikng-cloud/antipod/")
+            && !trimmed.starts_with("https://objects.githubusercontent.com/")
+        {
+            return Err("Неразрешённый URL для обновления".to_string());
+        }
+
+        let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let pid = std::process::id();
+        let temp_dir = std::env::temp_dir().join(format!("antipod_self_update_{pid}"));
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let zip_path = temp_dir.join("antipod-update.zip");
+        let stage_dir = temp_dir.join("stage");
+        let script_path = temp_dir.join("apply_update.ps1");
+
+        let ps_escape = |s: &str| s.replace('\'', "''");
+        let script = format!(
+            "$ErrorActionPreference = 'Stop'\n\
+             Invoke-WebRequest -Uri '{}' -OutFile '{}' -UseBasicParsing\n\
+             Expand-Archive -Path '{}' -DestinationPath '{}' -Force\n\
+             $newExe = Get-ChildItem -Path '{}' -Filter 'AntiPod*.exe' -Recurse | Select-Object -First 1\n\
+             if (-not $newExe) {{ throw 'AntiPod.exe not found in archive' }}\n\
+             while (Get-Process -Id {} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 300 }}\n\
+             Start-Sleep -Milliseconds 400\n\
+             Copy-Item -Path $newExe.FullName -Destination '{}' -Force\n\
+             Start-Process -FilePath '{}'\n",
+            ps_escape(trimmed),
+            ps_escape(&zip_path.to_string_lossy()),
+            ps_escape(&zip_path.to_string_lossy()),
+            ps_escape(&stage_dir.to_string_lossy()),
+            ps_escape(&stage_dir.to_string_lossy()),
+            pid,
+            ps_escape(&current_exe.to_string_lossy()),
+            ps_escape(&current_exe.to_string_lossy()),
+        );
+        std::fs::write(&script_path, script)
+            .map_err(|e| format!("Не удалось записать скрипт обновления: {e}"))?;
+
+        stop_all_instances(&app);
+
+        std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path.to_string_lossy(),
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Не удалось запустить обновление: {e}"))?;
+
+        app.exit(0);
+        Ok(())
+    }
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -1163,6 +1266,8 @@ pub fn run() {
             delete_profile,
             get_autostart,
             set_autostart,
+            hide_to_tray,
+            self_update_antipod,
             open_releases,
             reindex_memory_chats,
             search_memory_chats,

@@ -662,3 +662,44 @@ button:disabled {
   color: #fbbf24;
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
+
+.tag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.tag-chip {
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #2c3548;
+  background: #161b26;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.tag-chip.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.tag-pill {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+  border: 1px solid rgba(59, 130, 246, 0.28);
+}
+
+.hotkey-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #1e293b;
+  color: #94a3b8;
+  border: 1px solid #334155;
+}

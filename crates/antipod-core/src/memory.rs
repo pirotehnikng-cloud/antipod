@@ -972,6 +972,74 @@ pub fn copy_conversation_to_profile(
     Ok(copied)
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ProfileActivityStats {
+    pub conversations_count: usize,
+    pub last_active_at: Option<i64>,
+    pub recent_turns_5h: usize,
+}
+
+pub fn profile_activity_stats(profiles_root: &Path, profile_name: &str) -> ProfileActivityStats {
+    let brain_dir = profiles_root
+        .join(profile_name)
+        .join("home")
+        .join(".gemini")
+        .join("antigravity")
+        .join("brain");
+
+    let Ok(entries) = fs::read_dir(&brain_dir) else {
+        return ProfileActivityStats::default();
+    };
+
+    let now = now_unix();
+    let five_hours_ago = now.saturating_sub(5 * 3600);
+    let mut conversations_count = 0usize;
+    let mut last_active_at: Option<i64> = None;
+    let mut recent_turns_5h = 0usize;
+
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        conversations_count += 1;
+
+        let transcript = p
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl");
+        let meta = fs::metadata(&transcript).or_else(|_| entry.metadata());
+        if let Ok(m) = meta {
+            if let Ok(sys_t) = m.modified() {
+                if let Ok(dur) = sys_t.duration_since(UNIX_EPOCH) {
+                    let ts = dur.as_secs() as i64;
+                    if last_active_at.is_none_or(|prev| ts > prev) {
+                        last_active_at = Some(ts);
+                    }
+                    if ts >= five_hours_ago && transcript.is_file() {
+                        if let Ok(raw) = fs::read_to_string(&transcript) {
+                            recent_turns_5h += raw
+                                .lines()
+                                .filter(|l| l.contains("\"USER_INPUT\""))
+                                .count();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ProfileActivityStats {
+        conversations_count,
+        last_active_at,
+        recent_turns_5h,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
