@@ -8,16 +8,13 @@ use serde_json::{json, Map, Value};
 use crate::memory::{delete_memory, list_memories, save_memory, search_chats, search_memories};
 use crate::CoreError;
 
-pub fn sync_mcp_memory_config(
-    profile_home: &Path,
-    server_exe: Option<&Path>,
-) -> Result<(), CoreError> {
-    let agy_dir = profile_home.join(".gemini").join("antigravity");
-    fs::create_dir_all(&agy_dir)?;
-    let cfg_path = agy_dir.join("mcp_config.json");
+fn write_mcp_memory_file(cfg_path: &Path, server_exe: Option<&Path>) -> Result<(), CoreError> {
+    if let Some(parent) = cfg_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
 
     let mut root: Value = if cfg_path.exists() {
-        let raw = fs::read_to_string(&cfg_path)?;
+        let raw = fs::read_to_string(cfg_path)?;
         serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(Map::new()))
     } else {
         Value::Object(Map::new())
@@ -52,6 +49,23 @@ pub fn sync_mcp_memory_config(
 
     let formatted = serde_json::to_string_pretty(&root)?;
     fs::write(cfg_path, formatted)?;
+    Ok(())
+}
+
+pub fn sync_mcp_memory_config(
+    profile_home: &Path,
+    server_exe: Option<&Path>,
+) -> Result<(), CoreError> {
+    let legacy_path = profile_home
+        .join(".gemini")
+        .join("antigravity")
+        .join("mcp_config.json");
+    let config_path = profile_home
+        .join(".gemini")
+        .join("config")
+        .join("mcp_config.json");
+    write_mcp_memory_file(&legacy_path, server_exe)?;
+    write_mcp_memory_file(&config_path, server_exe)?;
     Ok(())
 }
 
