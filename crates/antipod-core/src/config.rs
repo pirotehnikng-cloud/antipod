@@ -131,6 +131,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub gemini_api_key: Option<String>,
     #[serde(default)]
+    pub ui_language: Option<String>,
+    #[serde(default)]
     pub antidetect_provider: AntidetectProvider,
     #[serde(default = "default_mostlogin_api_url")]
     pub mostlogin_api_url: String,
@@ -156,6 +158,7 @@ impl Default for AppConfig {
             enable_mcp_memory: true,
             enable_ru_patch: false,
             gemini_api_key: None,
+            ui_language: None,
             antidetect_provider: AntidetectProvider::MostLogin,
             mostlogin_api_url: default_mostlogin_api_url(),
             mostlogin_api_token: None,
@@ -447,6 +450,51 @@ pub fn remove_workspace_entry(id: &str) -> Result<Vec<WorkspaceEntry>, CoreError
     cfg.workspaces.retain(|w| w.id != id);
     save_config(&cfg)?;
     Ok(cfg.workspaces)
+}
+
+pub fn save_ui_language(lang: Option<String>) -> Result<Option<String>, CoreError> {
+    let mut cfg = load_config()?;
+    let normalized = lang.and_then(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+        "ru" | "en" => Some(raw.trim().to_ascii_lowercase()),
+        _ => None,
+    });
+    cfg.ui_language = normalized.clone();
+    save_config(&cfg)?;
+    Ok(normalized)
+}
+
+pub fn detect_windows_ui_language() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Control Panel\International",
+                "/v",
+                "LocaleName",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+                for line in text.lines() {
+                    if line.contains("localename") {
+                        return if line.contains("ru") { "ru" } else { "en" };
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(env_lang) = env::var("LANG").or_else(|_| env::var("LC_ALL")) {
+        if env_lang.to_ascii_lowercase().starts_with("ru") {
+            return "ru";
+        }
+        return "en";
+    }
+    "en"
 }
 
 pub fn export_config_to(dest: &Path) -> Result<(), CoreError> {

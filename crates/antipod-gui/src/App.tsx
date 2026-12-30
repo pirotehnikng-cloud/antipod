@@ -2,6 +2,16 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import {
+  detectBrowserLocaleLang,
+  formatRelativeTimeLang,
+  localizeStoreItem,
+  NAV_LABELS,
+  permLabel,
+  roleTagLabel,
+  tr,
+  type UiLang,
+} from "./i18n";
 
 type LaunchMode = "ide" | "app";
 type EngineKind =
@@ -143,14 +153,7 @@ interface UpdateCheckInfo {
   portableZipUrl?: string;
 }
 
-function formatRelativeTime(ts: number | null): string {
-  if (!ts || ts <= 0) return "нет истории";
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
-  if (diff < 60) return "только что";
-  if (diff < 3600) return `${Math.floor(diff / 60)}м назад`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}ч назад`;
-  return `${Math.floor(diff / 86400)}д назад`;
-}
+// time formatting uses formatRelativeTimeLang from ./i18n
 
 interface SystemImportStats {
   files_copied: number;
@@ -326,7 +329,8 @@ interface SnapshotInfo {
 function formatBrowserLabel(
   p: ProfileStatus,
   mlProfiles: MostLoginProfileInfo[],
-  providerLabel: string
+  providerLabel: string,
+  lang: UiLang
 ): string {
   if (p.mostlogin_profile_id) {
     const matched = mlProfiles.find((m) => m.id === p.mostlogin_profile_id);
@@ -344,12 +348,19 @@ function formatBrowserLabel(
     return exeName || p.browser_path;
   }
   if (p.proxy_display) {
-    return "Авто (изолированный под прокси)";
+    return tr(lang, "Авто (изолированный под прокси)", "Auto (isolated with proxy)");
   }
-  return p.chrome_profile ? `Авто (${p.chrome_profile})` : "Авто (Chrome/Edge)";
+  return p.chrome_profile
+    ? `${tr(lang, "Авто", "Auto")} (${p.chrome_profile})`
+    : tr(lang, "Авто (Chrome/Edge)", "Auto (Chrome/Edge)");
 }
 
 export default function App() {
+  const [lang, setLang] = useState<UiLang>(() => {
+    const saved = localStorage.getItem("antipod_ui_lang");
+    if (saved === "ru" || saved === "en") return saved;
+    return detectBrowserLocaleLang();
+  });
   const [profiles, setProfiles] = useState<ProfileStatus[]>([]);
   const [autostart, setAutostart] = useState(false);
   const [interceptOauth, setInterceptOauth] = useState(true);
@@ -357,7 +368,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.4.0");
+  const [appVersion, setAppVersion] = useState("3.5.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -611,7 +622,36 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
+  function handleChangeLanguage(next: UiLang) {
+    setLang(next);
+    localStorage.setItem("antipod_ui_lang", next);
+    void invoke("set_ui_language", { lang: next });
+    setStatusMsg(
+      next === "en"
+        ? "Interface language switched to English"
+        : "Язык интерфейса переключён на русский"
+    );
+  }
+
   useEffect(() => {
+    void invoke<{ saved: string | null; detected: string }>("get_ui_language")
+      .then((res) => {
+        if (res.saved === "ru" || res.saved === "en") {
+          setLang(res.saved);
+          localStorage.setItem("antipod_ui_lang", res.saved);
+        } else if (!localStorage.getItem("antipod_ui_lang")) {
+          const initial: UiLang =
+            res.detected === "ru"
+              ? "ru"
+              : res.detected === "en"
+              ? "en"
+              : detectBrowserLocaleLang();
+          setLang(initial);
+          localStorage.setItem("antipod_ui_lang", initial);
+          void invoke("set_ui_language", { lang: initial });
+        }
+      })
+      .catch(() => {});
     void getVersion()
       .then((v) => {
         setAppVersion(v);
@@ -1512,15 +1552,15 @@ export default function App() {
     switch (p.engine) {
       case "opencode":
       case "codex":
-        return "Кодер (рутина)";
+        return tr(lang, "Кодер (рутина)", "Coder (routine)");
       case "claude_code":
-        return "Ревью и QA";
+        return tr(lang, "Ревью и QA", "Review & QA");
       case "cursor":
-        return "Рефакторинг";
+        return tr(lang, "Рефакторинг", "Refactor");
       case "custom_cli":
-        return "CLI-воркер";
+        return tr(lang, "CLI-воркер", "CLI Worker");
       default:
-        return "Архитектор";
+        return tr(lang, "Архитектор", "Architect");
     }
   }
 
@@ -2273,18 +2313,26 @@ export default function App() {
             className="btn-danger"
             onClick={() => handleStop(p.name)}
             disabled={busy}
-            title="Остановить запущенный процесс Antigravity для этого профиля"
+            title={tr(
+              lang,
+              "Остановить запущенный процесс профиля",
+              "Stop running process tree for this profile"
+            )}
           >
-            Стоп
+            {tr(lang, "Стоп", "Stop")}
           </button>
         ) : (
           <button
             className="btn-primary"
             onClick={() => handleLaunch(p.name)}
             disabled={busy}
-            title="Запустить изолированное окно Antigravity для этого профиля"
+            title={tr(
+              lang,
+              "Запустить изолированное окно для этого профиля",
+              "Launch isolated window for this profile"
+            )}
           >
-            Запуск
+            {tr(lang, "Запуск", "Launch")}
           </button>
         )}
         <button
@@ -2292,20 +2340,28 @@ export default function App() {
           disabled={busy}
           title={
             p.mostlogin_profile_id
-              ? `Открыть привязанный профиль через ${cardMeta.label} Local API`
-              : "Открыть выбранный браузер (или Chrome/Edge по умолчанию)"
+              ? `${tr(lang, "Открыть привязанный профиль через", "Open linked profile via")} ${cardMeta.label} Local API`
+              : tr(
+                  lang,
+                  "Открыть выбранный браузер (или Chrome/Edge по умолчанию)",
+                  "Open selected browser (or Chrome/Edge by default)"
+                )
           }
         >
-          {p.mostlogin_profile_id ? cardMeta.label : "Браузер"}
+          {p.mostlogin_profile_id ? cardMeta.label : tr(lang, "Браузер", "Browser")}
         </button>
         <button
           type="button"
           className="btn-ghost"
           onClick={() => handleOpenHandoff(p.name)}
           disabled={busy}
-          title="Закончились кредиты? Перенести контекст/ветку на другой аккаунт или движок"
+          title={tr(
+            lang,
+            "Закончились кредиты? Перенести контекст/ветку на другой аккаунт или движок",
+            "Out of credits? Transfer branch/context to another account or engine"
+          )}
         >
-          Эстафета
+          {tr(lang, "Эстафета", "Relay")}
         </button>
         <div className="menu-wrap">
           <button
@@ -2316,7 +2372,7 @@ export default function App() {
               setOpenMenuFor(menuOpen ? null : p.name);
             }}
             disabled={busy}
-            title="Дополнительные действия для профиля"
+            title={tr(lang, "Дополнительные действия для профиля", "More profile actions")}
           >
             ⋮
           </button>
@@ -2343,7 +2399,7 @@ export default function App() {
                     marginBottom: 4,
                   }}
                 >
-                  Профиль: {p.name} ({engineLabel(p.engine ?? "antigravity")})
+                  {tr(lang, "Профиль", "Profile")}: {p.name} ({engineLabel(p.engine ?? "antigravity")})
                 </div>
                 {isRunning && (
                 <button
@@ -2352,9 +2408,8 @@ export default function App() {
                     setOpenMenuFor(null);
                     handleFocus(p.name);
                   }}
-                  title="Переключиться к открытому окну этого профиля"
                 >
-                  Фокус на окне
+                  {tr(lang, "Фокус на окне", "Focus window")}
                 </button>
               )}
               {p.mostlogin_profile_id && (
@@ -2364,9 +2419,8 @@ export default function App() {
                     setOpenMenuFor(null);
                     handleCloseMostLogin(p.name);
                   }}
-                  title={`Закрыть окно этого профиля в ${cardMeta.label}`}
                 >
-                  Закрыть {cardMeta.label}
+                  {tr(lang, "Закрыть", "Close")} {cardMeta.label}
                 </button>
               )}
               {p.proxy && (
@@ -2377,9 +2431,10 @@ export default function App() {
                     handleTestProxy(p.proxy!, `card:${p.name}`, p.name, p.name);
                   }}
                   disabled={testingKey !== null}
-                  title="Проверить подключение, внешний IP и страну прокси"
                 >
-                  {isTestingThis ? "Проверка прокси..." : "Тест прокси"}
+                  {isTestingThis
+                    ? tr(lang, "Проверка прокси...", "Checking proxy...")
+                    : tr(lang, "Тест прокси", "Test proxy")}
                 </button>
               )}
               <button
@@ -2388,9 +2443,8 @@ export default function App() {
                   setOpenMenuFor(null);
                   handleOpenHandoff(p.name);
                 }}
-                title="Быстрая смена аккаунта или передача контекста в другой движок"
               >
-                Сменить аккаунт / Эстафета
+                {tr(lang, "Сменить аккаунт / Эстафета", "Switch account / Relay")}
               </button>
               {p.ssh_status === "none" ? (
                 <button
@@ -2399,9 +2453,8 @@ export default function App() {
                     setOpenMenuFor(null);
                     void handleConnectSsh(p.name);
                   }}
-                  title="Вручную подключить ваш SSH-ключ (~/.ssh) к этому профилю для git push на GitHub"
                 >
-                  Подключить SSH (GitHub)
+                  {tr(lang, "Подключить SSH (GitHub)", "Connect SSH (GitHub)")}
                 </button>
               ) : (
                 <button
@@ -2410,9 +2463,8 @@ export default function App() {
                     setOpenMenuFor(null);
                     void handleDisconnectSsh(p.name);
                   }}
-                  title="Убрать доступ к SSH-ключу (~/.ssh) из этого профиля"
                 >
-                  Отключить SSH ({p.ssh_status})
+                  {tr(lang, "Отключить SSH", "Disconnect SSH")} ({p.ssh_status})
                 </button>
               )}
               <button
@@ -2421,9 +2473,8 @@ export default function App() {
                   setOpenMenuFor(null);
                   handleClearCache(p.name);
                 }}
-                title="Очистить кэш Chromium/Electron без потери авторизации"
               >
-                Очистить кэш
+                {tr(lang, "Очистить кэш", "Clear cache")}
               </button>
               <button
                 type="button"
@@ -2431,9 +2482,8 @@ export default function App() {
                   setOpenMenuFor(null);
                   handleDuplicateProfile(p);
                 }}
-                title="Создать копию профиля в форме"
               >
-                Дублировать профиль
+                {tr(lang, "Дублировать профиль", "Duplicate profile")}
               </button>
               <button
                 type="button"
@@ -2441,9 +2491,8 @@ export default function App() {
                   setOpenMenuFor(null);
                   handleEditProfile(p);
                 }}
-                title="Изменить имя, прокси, папку или настройки профиля"
               >
-                Редактировать
+                {tr(lang, "Редактировать", "Edit")}
               </button>
                 <button
                   type="button"
@@ -2452,9 +2501,8 @@ export default function App() {
                     setOpenMenuFor(null);
                     handleDelete(p.name);
                   }}
-                  title="Удалить профиль из списка AntiPod"
                 >
-                  Удалить профиль
+                  {tr(lang, "Удалить профиль", "Delete profile")}
                 </button>
               </div>
             </>
@@ -2470,7 +2518,10 @@ export default function App() {
       <header className="v3-topbar">
         <div className="v3-brand">
           <h1>AntiPod v3</h1>
-          <span className="v3-ram-pill" title="Суммарное ОЗУ запущенных окон">
+          <span
+            className="v3-ram-pill"
+            title={tr(lang, "Суммарное ОЗУ запущенных окон", "Total RAM of running windows")}
+          >
             {totalRamMb} MB
           </span>
         </div>
@@ -2482,9 +2533,19 @@ export default function App() {
             setCmdQuery("");
             setShowCmdPalette(true);
           }}
-          title="Быстрый поиск по профилям, проектам, прокси и командам (Ctrl+K)"
+          title={tr(
+            lang,
+            "Быстрый поиск по профилям, проектам, прокси и командам (Ctrl+K)",
+            "Quick search across profiles, workspaces, proxies, and commands (Ctrl+K)"
+          )}
         >
-          <span>Поиск по проектам, профилям, памяти...</span>
+          <span>
+            {tr(
+              lang,
+              "Поиск по проектам, профилям, памяти...",
+              "Search workspaces, profiles, memory..."
+            )}
+          </span>
           <span className="v3-kbd">Ctrl+K</span>
         </button>
 
@@ -2494,42 +2555,73 @@ export default function App() {
               type="button"
               className="v3-health-pill info"
               onClick={() => setShowAbout(true)}
-              title="Нажмите, чтобы обновить AntiPod в 1 клик"
+              title={tr(
+                lang,
+                "Нажмите, чтобы обновить AntiPod в 1 клик",
+                "Click to update AntiPod in 1 click"
+              )}
             >
-              ● Обновление v{updateInfo.latest}
+              ● {tr(lang, "Обновление", "Update")} v{updateInfo.latest}
             </button>
           ) : hasProxyIssue ? (
             <button
               type="button"
               className="v3-health-pill warn"
               onClick={() => handleSelectSection("proxies")}
-              title="Обнаружен общий прокси у запущенных профилей или ошибка проверки"
+              title={tr(
+                lang,
+                "Обнаружен общий прокси у запущенных профилей или ошибка проверки",
+                "Shared proxy detected among running profiles or check failed"
+              )}
             >
-              ● Проверьте прокси
+              ● {tr(lang, "Проверьте прокси", "Check proxies")}
             </button>
           ) : (
             <button
               type="button"
               className="v3-health-pill ok"
               onClick={() => handleSelectSection("engines")}
-              title="Все сервисы и прокси в норме"
+              title={tr(lang, "Все сервисы и прокси в норме", "All services and proxies healthy")}
             >
-              ● ОК · {runningCount} актив.
+              ● {tr(lang, `ОК · ${runningCount} актив.`, `OK · ${runningCount} active`)}
             </button>
           )}
+          <div
+            className="v3-lang-switch"
+            title={tr(lang, "Язык интерфейса AntiPod", "AntiPod interface language")}
+          >
+            <button
+              type="button"
+              className={`v3-lang-btn ${lang === "ru" ? "active" : ""}`}
+              onClick={() => handleChangeLanguage("ru")}
+            >
+              RU
+            </button>
+            <button
+              type="button"
+              className={`v3-lang-btn ${lang === "en" ? "active" : ""}`}
+              onClick={() => handleChangeLanguage("en")}
+            >
+              EN
+            </button>
+          </div>
           <button
             type="button"
             className="btn-ghost"
             onClick={handleHideToTray}
-            title="Свернуть окно в системный трей (крестик × закрывает программу полностью)"
+            title={tr(
+              lang,
+              "Свернуть окно в системный трей (крестик × закрывает программу полностью)",
+              "Minimize to system tray (× button exits cleanly)"
+            )}
           >
-            В трей
+            {tr(lang, "В трей", "To Tray")}
           </button>
           <button
             type="button"
             className="btn-info"
             onClick={() => setShowAbout(true)}
-            title="О программе и обновления"
+            title={tr(lang, "О программе и обновления", "About & updates")}
           >
             ⓘ
           </button>
@@ -2540,77 +2632,36 @@ export default function App() {
         {/* Left Compact Navigation Rail */}
         <aside className="v3-rail">
           <div className="v3-nav-group">
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "workspaces" ? "active" : ""}`}
-              onClick={() => handleSelectSection("workspaces")}
-              title="Рабочие папки проектов, привязанные аккаунты и память"
-            >
-              <span>Проекты</span>
-              <span className="v3-nav-count">{combinedWorkspaces.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "engines" ? "active" : ""}`}
-              onClick={() => handleSelectSection("engines")}
-              title="Аккаунты и движки (Antigravity, прокси, теги)"
-            >
-              <span>Исполнители</span>
-              <span className="v3-nav-count">{profiles.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "proxies" ? "active" : ""}`}
-              onClick={() => handleSelectSection("proxies")}
-              title="Общий пул прокси: добавление, проверка и привязка к профилям"
-            >
-              <span>Прокси</span>
-              <span className="v3-nav-count">{proxyPool.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "team" ? "active" : ""}`}
-              onClick={() => {
-                handleSelectSection("team");
-                void handleLoadBrief(taskScope);
-                if (wtRepoPath.trim()) {
-                  void handleLoadWorktrees(wtRepoPath);
-                }
-              }}
-              title="Команда 2.0: слоты агентов, Kanban задач, граф Git Worktree и светофор файлов"
-            >
-              <span>Команда</span>
-              <span className="v3-nav-count">
-                {agentTasks.filter((t) => t.status !== "done").length}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "memory" ? "active" : ""}`}
-              onClick={() => handleSelectSection("memory")}
-              title="SQLite FTS5 поиск по чатам, карточки antipod-memory и Эстафета"
-            >
-              <span>Память</span>
-              <span className="v3-nav-count">{memoryCards.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "store" ? "active" : ""}`}
-              onClick={() => handleSelectSection("store")}
-              title="Каталог скиллов (SKILL.md) и MCP-серверов"
-            >
-              <span>Store</span>
-              <span className="v3-nav-count">{storeItems.length}</span>
-            </button>
-            <button
-              type="button"
-              className={`v3-nav-item ${v3Section === "activity" ? "active" : ""}`}
-              onClick={() => handleSelectSection("activity")}
-              title="Статистика 5ч активности и журнал событий"
-            >
-              <span>Активность</span>
-              <span className="v3-nav-count">{logs.length}</span>
-            </button>
+            {(
+              [
+                ["workspaces", combinedWorkspaces.length],
+                ["engines", profiles.length],
+                ["proxies", proxyPool.length],
+                ["team", agentTasks.filter((t) => t.status !== "done").length],
+                ["memory", memoryCards.length],
+                ["store", storeItems.length],
+                ["activity", logs.length],
+              ] as [keyof typeof NAV_LABELS, number][]
+            ).map(([sec, count]) => (
+              <button
+                key={sec}
+                type="button"
+                className={`v3-nav-item ${v3Section === sec ? "active" : ""}`}
+                onClick={() => {
+                  handleSelectSection(sec);
+                  if (sec === "team") {
+                    void handleLoadBrief(taskScope);
+                    if (wtRepoPath.trim()) {
+                      void handleLoadWorktrees(wtRepoPath);
+                    }
+                  }
+                }}
+                title={lang === "en" ? NAV_LABELS[sec].tipEn : NAV_LABELS[sec].tipRu}
+              >
+                <span>{lang === "en" ? NAV_LABELS[sec].en : NAV_LABELS[sec].ru}</span>
+                <span className="v3-nav-count">{count}</span>
+              </button>
+            ))}
           </div>
 
           <div className="v3-nav-group">
@@ -2618,9 +2669,15 @@ export default function App() {
               type="button"
               className={`v3-nav-item ${v3Section === "settings" ? "active" : ""}`}
               onClick={() => handleSelectSection("settings")}
-              title="RU-патч, Антидетект API, Автообновление Antigravity, Бэкап"
+              title={
+                lang === "en"
+                  ? NAV_LABELS.settings.tipEn
+                  : NAV_LABELS.settings.tipRu
+              }
             >
-              <span>Настройки</span>
+              <span>
+                {lang === "en" ? NAV_LABELS.settings.en : NAV_LABELS.settings.ru}
+              </span>
               <span className="v3-nav-count">⚙</span>
             </button>
           </div>
@@ -2635,10 +2692,13 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Проекты (Workspaces)</h2>
+                  <h2>{tr(lang, "Проекты (Workspaces)", "Workspaces")}</h2>
                   <p className="v3-section-sub">
-                    Рабочие папки, области памяти <code>antipod-memory</code> и
-                    привязанные исполнители
+                    {tr(
+                      lang,
+                      "Рабочие папки, области памяти antipod-memory и привязанные исполнители",
+                      "Project folders, antipod-memory scopes, and bound engines"
+                    )}
                   </p>
                 </div>
               </div>
@@ -2646,28 +2706,28 @@ export default function App() {
               <form className="panel-box" onSubmit={handleSaveWorkspace}>
                 <h3>
                   {editingWsId
-                    ? "Редактировать проект"
-                    : "+ Закрепить проект"}
+                    ? tr(lang, "Редактировать проект", "Edit workspace")
+                    : tr(lang, "+ Закрепить проект", "+ Pin workspace")}
                 </h3>
                 <div className="form-row">
                   <input
                     type="text"
                     value={wsName}
                     onChange={(e) => setWsName(e.target.value)}
-                    placeholder="Название проекта (напр. AntiPod)"
+                    placeholder={tr(lang, "Название проекта (напр. AntiPod)", "Project name (e.g. AntiPod)")}
                     required
                   />
                   <input
                     type="text"
                     value={wsScope}
                     onChange={(e) => setWsScope(e.target.value)}
-                    placeholder="Область памяти (scope)"
+                    placeholder={tr(lang, "Область памяти (scope)", "Memory scope")}
                   />
                   <input
                     type="text"
                     value={wsNote}
                     onChange={(e) => setWsNote(e.target.value)}
-                    placeholder="Заметка (опц.)"
+                    placeholder={tr(lang, "Заметка (опц.)", "Note (optional)")}
                   />
                 </div>
                 <div className="form-row">
@@ -2675,14 +2735,16 @@ export default function App() {
                     type="text"
                     value={wsPath}
                     onChange={(e) => setWsPath(e.target.value)}
-                    placeholder="Путь к папке на диске"
+                    placeholder={tr(lang, "Путь к папке на диске", "Folder path on disk")}
                     required
                   />
                   <button type="button" onClick={handlePickWorkspaceFolder}>
-                    Выбрать папку
+                    {tr(lang, "Выбрать папку", "Browse")}
                   </button>
                   <button type="submit" className="btn-primary" disabled={busy}>
-                    {editingWsId ? "Обновить" : "Сохранить проект"}
+                    {editingWsId
+                      ? tr(lang, "Обновить", "Update")
+                      : tr(lang, "Сохранить проект", "Save workspace")}
                   </button>
                   {editingWsId && (
                     <button
@@ -2696,7 +2758,7 @@ export default function App() {
                         setWsNote("");
                       }}
                     >
-                      Отмена
+                      {tr(lang, "Отмена", "Cancel")}
                     </button>
                   )}
                 </div>
@@ -2711,7 +2773,7 @@ export default function App() {
                         <span className="badge">scope: {ws.memory_scope}</span>
                       </div>
                       <span className="pill stopped">
-                        Профилей: {ws.profiles.length}
+                        {tr(lang, "Профилей", "Profiles")}: {ws.profiles.length}
                       </span>
                     </div>
                     <div className="card-meta">
@@ -2733,15 +2795,10 @@ export default function App() {
                               ? handleFocus(prof.name)
                               : handleLaunch(prof.name)
                           }
-                          title={
-                            prof.pid !== null
-                              ? `Фокус на ${prof.name}`
-                              : `Запустить ${prof.name}`
-                          }
                         >
                           {prof.pid !== null
-                            ? `Фокус: ${prof.name}`
-                            : `Запуск: ${prof.name}`}
+                            ? `${tr(lang, "Фокус", "Focus")}: ${prof.name}`
+                            : `${tr(lang, "Запуск", "Launch")}: ${prof.name}`}
                         </button>
                       ))}
                       {ws.id && (
@@ -2757,7 +2814,7 @@ export default function App() {
                               setWsNote(ws.note ?? "");
                             }}
                           >
-                            Изм.
+                            {tr(lang, "Изм.", "Edit")}
                           </button>
                           <button
                             type="button"
@@ -2780,10 +2837,15 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Исполнители ({profiles.length})</h2>
+                  <h2>
+                    {tr(lang, "Исполнители", "Engines")} ({profiles.length})
+                  </h2>
                   <p className="v3-section-sub">
-                    Изолированные профили Antigravity · Запущено: {runningCount}{" "}
-                    · Ctrl+1..9 быстрый фокус
+                    {tr(
+                      lang,
+                      `Изолированные профили · Запущено: ${runningCount} · Ctrl+1..9 быстрый фокус`,
+                      `Isolated profiles · Running: ${runningCount} · Ctrl+1..9 quick focus`
+                    )}
                   </p>
                 </div>
                 <div className="toolbar">
@@ -2792,33 +2854,29 @@ export default function App() {
                     className="btn-primary"
                     onClick={handleOpenNewProfileModal}
                     disabled={busy}
-                    title="Создать новый изолированный профиль"
                   >
-                    + Профиль
+                    {tr(lang, "+ Профиль", "+ Profile")}
                   </button>
                   <button
                     type="button"
                     onClick={handleLaunchAll}
                     disabled={busy}
-                    title="Запустить все остановленные профили"
                   >
-                    Запустить все
+                    {tr(lang, "Запустить все", "Launch All")}
                   </button>
                   <button
                     type="button"
                     onClick={handleStopAll}
                     disabled={busy}
-                    title="Остановить все активные окна"
                   >
-                    Остановить все
+                    {tr(lang, "Остановить все", "Stop All")}
                   </button>
                   <button
                     type="button"
                     onClick={handleTestAllProxies}
                     disabled={busy || testingKey !== null}
-                    title="Проверить прокси всех профилей"
                   >
-                    Тест прокси
+                    {tr(lang, "Тест прокси", "Test Proxies")}
                   </button>
                   <button
                     type="button"
@@ -2827,9 +2885,10 @@ export default function App() {
                         enginesView === "grid" ? "table" : "grid"
                       )
                     }
-                    title="Переключить между карточками и таблицей"
                   >
-                    {enginesView === "grid" ? "Таблица" : "Карточки"}
+                    {enginesView === "grid"
+                      ? tr(lang, "Таблица", "Table")
+                      : tr(lang, "Карточки", "Cards")}
                   </button>
                 </div>
               </div>
@@ -2839,7 +2898,11 @@ export default function App() {
                   type="text"
                   value={profileFilter}
                   onChange={(e) => setProfileFilter(e.target.value)}
-                  placeholder="Поиск по имени, тегу, папке или прокси..."
+                  placeholder={tr(
+                    lang,
+                    "Поиск по имени, тегу, папке или прокси...",
+                    "Filter by name, tag, path, or proxy..."
+                  )}
                 />
                 <select
                   value={profileSort}
@@ -2848,9 +2911,15 @@ export default function App() {
                   }
                   style={{ maxWidth: 210 }}
                 >
-                  <option value="running">Сначала запущенные</option>
-                  <option value="name">По алфавиту (А–Я)</option>
-                  <option value="order">По порядку в файле</option>
+                  <option value="running">
+                    {tr(lang, "Сначала запущенные", "Running first")}
+                  </option>
+                  <option value="name">
+                    {tr(lang, "По алфавиту (А–Я)", "Alphabetical (A–Z)")}
+                  </option>
+                  <option value="order">
+                    {tr(lang, "По порядку в файле", "Config order")}
+                  </option>
                 </select>
               </div>
 
@@ -2861,7 +2930,7 @@ export default function App() {
                     className={`tag-chip ${selectedTag === "" ? "active" : ""}`}
                     onClick={() => setSelectedTag("")}
                   >
-                    Все ({profiles.length})
+                    {tr(lang, "Все", "All")} ({profiles.length})
                   </button>
                   {allTags.map((tag) => (
                     <button
@@ -2881,11 +2950,11 @@ export default function App() {
               {enginesView === "table" ? (
                 <div className="profile-table">
                   <div className="profile-table-row head">
-                    <span>Профиль</span>
-                    <span>Режим</span>
-                    <span>Прокси</span>
-                    <span>ОЗУ</span>
-                    <span>Действия</span>
+                    <span>{tr(lang, "Профиль", "Profile")}</span>
+                    <span>{tr(lang, "Режим", "Engine")}</span>
+                    <span>{tr(lang, "Прокси", "Proxy")}</span>
+                    <span>{tr(lang, "ОЗУ", "RAM")}</span>
+                    <span>{tr(lang, "Действия", "Actions")}</span>
                   </div>
                   {filteredProfiles.map((p, idx) => {
                     const isRunning = p.pid !== null;
@@ -2903,12 +2972,7 @@ export default function App() {
                           />
                           <strong title={p.default_project}>{p.name}</strong>
                           {idx < 9 && (
-                            <span
-                              className="hotkey-badge"
-                              title={`Ctrl+${idx + 1} — быстрый фокус или запуск`}
-                            >
-                              ^{idx + 1}
-                            </span>
+                            <span className="hotkey-badge">^{idx + 1}</span>
                           )}
                         </span>
                         <span className="badge">
@@ -2926,10 +2990,12 @@ export default function App() {
                               ? `✓ ${proxyBadge.text}`
                               : `✕ ${proxyBadge.text}`
                             : p.proxy_display ?? "—"}
-                          {hasDuplicateProxy ? " · ⚠ общий прокси" : ""}
+                          {hasDuplicateProxy
+                            ? ` · ⚠ ${tr(lang, "общий прокси", "shared proxy")}`
+                            : ""}
                         </span>
                         <span className={isRunning ? "pill running" : "pill stopped"}>
-                          {isRunning ? `${p.ram_mb ?? 0} MB` : "Стоп"}
+                          {isRunning ? `${p.ram_mb ?? 0} MB` : tr(lang, "Стоп", "Stopped")}
                         </span>
                         {renderProfileActions(p)}
                       </div>
@@ -2968,26 +3034,16 @@ export default function App() {
                                 : ""}
                             </span>
                             {p.ssh_status !== "none" && (
-                              <span
-                                className="badge"
-                                title="SSH-ключи подключены к этому профилю"
-                              >
-                                SSH ✓
-                              </span>
+                              <span className="badge">SSH ✓</span>
                             )}
                             {idx < 9 && (
-                              <span
-                                className="hotkey-badge"
-                                title={`Ctrl+${idx + 1} — быстрый фокус или запуск`}
-                              >
-                                Ctrl+{idx + 1}
-                              </span>
+                              <span className="hotkey-badge">Ctrl+{idx + 1}</span>
                             )}
                           </div>
                           <span className={isRunning ? "pill running" : "pill stopped"}>
                             {isRunning
                               ? `${p.ram_mb ?? 0} MB · ${p.process_count ?? 1} proc`
-                              : "Остановлен"}
+                              : tr(lang, "Остановлен", "Stopped")}
                           </span>
                         </div>
 
@@ -2995,13 +3051,13 @@ export default function App() {
                           <div className="card-path" title={p.default_project}>
                             {p.default_project}
                           </div>
-                          <div
-                            className="card-sub"
-                            title="Локальная статистика диалогов и активности за последние 5 часов"
-                          >
-                            Диалогов: {p.conversations_count} · За 5ч:{" "}
-                            <strong>{p.recent_turns_5h} шагов</strong> ·{" "}
-                            {formatRelativeTime(p.last_active_at)}
+                          <div className="card-sub">
+                            {tr(lang, "Диалогов", "Chats")}: {p.conversations_count} ·{" "}
+                            {tr(lang, "За 5ч", "5h")}:{" "}
+                            <strong>
+                              {p.recent_turns_5h} {tr(lang, "шагов", "turns")}
+                            </strong>{" "}
+                            · {formatRelativeTimeLang(p.last_active_at, lang)}
                           </div>
                           {(p.tags ?? []).length > 0 && (
                             <div
@@ -3019,24 +3075,15 @@ export default function App() {
                               ))}
                             </div>
                           )}
-                          <div
-                            className="card-sub"
-                            title={
-                              p.mostlogin_profile_id
-                                ? `${cardMeta.label} profileId: ${p.mostlogin_profile_id}`
-                                : p.browser_path ??
-                                  "Автопоиск: Chrome → Edge → Brave → Firefox"
-                            }
-                          >
-                            Браузер: {formatBrowserLabel(p, mlProfiles, cardMeta.label)}
+                          <div className="card-sub">
+                            {tr(lang, "Браузер", "Browser")}:{" "}
+                            {formatBrowserLabel(p, mlProfiles, cardMeta.label, lang)}
                             {isRunning ? ` · PID ${p.pid}` : ""}
                           </div>
                           {p.proxy_display && (
-                            <div
-                              className="card-sub"
-                              title="Локальный мост для Antigravity и Chromium-браузеров"
-                            >
-                              Прокси{linkedPool ? ` [${linkedPool.name}]` : ""}:{" "}
+                            <div className="card-sub">
+                              {tr(lang, "Прокси", "Proxy")}
+                              {linkedPool ? ` [${linkedPool.name}]` : ""}:{" "}
                               {p.proxy_display}
                             </div>
                           )}
@@ -3053,11 +3100,13 @@ export default function App() {
                             </div>
                           )}
                           {hasDuplicateProxy && (
-                            <div
-                              className="proxy-badge warn"
-                              title="Этот же прокси сейчас используется другим запущенным профилем — возможны обрывы или общий IP"
-                            >
-                              ⚠ Общий прокси с другим запущенным профилем
+                            <div className="proxy-badge warn">
+                              ⚠{" "}
+                              {tr(
+                                lang,
+                                "Общий прокси с другим запущенным профилем",
+                                "Shared proxy with another running profile"
+                              )}
                             </div>
                           )}
                         </div>
@@ -3076,10 +3125,15 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Пул прокси ({proxyPool.length})</h2>
+                  <h2>
+                    {tr(lang, "Пул прокси", "Proxy Pool")} ({proxyPool.length})
+                  </h2>
                   <p className="v3-section-sub">
-                    Добавляйте рабочие прокси сюда — их можно выбрать в выпадающем
-                    списке при создании любого профиля (или ввести вручную)
+                    {tr(
+                      lang,
+                      "Добавляйте рабочие прокси сюда — их можно выбрать в списке при создании профиля (или ввести вручную)",
+                      "Store reusable proxies here — pick from pool or enter manually per profile"
+                    )}
                   </p>
                 </div>
                 <div className="toolbar">
@@ -3088,7 +3142,7 @@ export default function App() {
                     onClick={handleTestAllPoolEntries}
                     disabled={busy || testingKey !== null || proxyPool.length === 0}
                   >
-                    Проверить весь пул
+                    {tr(lang, "Проверить весь пул", "Test Entire Pool")}
                   </button>
                 </div>
               </div>
@@ -3096,32 +3150,38 @@ export default function App() {
               <form className="panel-box" onSubmit={handleSaveProxyPool}>
                 <h3>
                   {editingPoolId
-                    ? "Редактировать прокси в пуле"
-                    : "+ Добавить прокси в пул"}
+                    ? tr(lang, "Редактировать прокси в пуле", "Edit pool proxy")
+                    : tr(lang, "+ Добавить прокси в пул", "+ Add proxy to pool")}
                 </h3>
                 <div className="form-row">
                   <input
                     type="text"
                     value={poolName}
                     onChange={(e) => setPoolName(e.target.value)}
-                    placeholder="Название (напр. US-NewYork-1)"
+                    placeholder={tr(lang, "Название (напр. US-NewYork-1)", "Name (e.g. US-NewYork-1)")}
                     required
                   />
                   <input
                     type="text"
                     value={poolUrl}
                     onChange={(e) => setPoolUrl(e.target.value)}
-                    placeholder="http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
+                    placeholder={tr(
+                      lang,
+                      "http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass",
+                      "http://user:pass@ip:port, socks5://user:pass@ip:port, or ip:port:user:pass"
+                    )}
                     required
                   />
                   <input
                     type="text"
                     value={poolNote}
                     onChange={(e) => setPoolNote(e.target.value)}
-                    placeholder="Заметка (опц., оплачен до...)"
+                    placeholder={tr(lang, "Заметка (опц., оплачен до...)", "Note (optional)")}
                   />
                   <button type="submit" className="btn-primary" disabled={busy}>
-                    {editingPoolId ? "Обновить" : "Добавить"}
+                    {editingPoolId
+                      ? tr(lang, "Обновить", "Update")
+                      : tr(lang, "Добавить", "Add")}
                   </button>
                   {editingPoolId && (
                     <button
@@ -3134,7 +3194,7 @@ export default function App() {
                         setPoolNote("");
                       }}
                     >
-                      Отмена
+                      {tr(lang, "Отмена", "Cancel")}
                     </button>
                   )}
                 </div>
@@ -3143,8 +3203,11 @@ export default function App() {
               {proxyPool.length === 0 ? (
                 <div className="panel-box">
                   <p className="modal-desc" style={{ margin: 0 }}>
-                    Пул пока пуст. Добавьте первый прокси выше — и он сразу появится
-                    в выборе прокси при настройке профилей.
+                    {tr(
+                      lang,
+                      "Пул пока пуст. Добавьте первый прокси выше — и он появится при настройке профилей.",
+                      "Pool is empty. Add your first proxy above to select it when creating profiles."
+                    )}
                   </p>
                 </div>
               ) : (
@@ -3159,7 +3222,7 @@ export default function App() {
                             <strong>{item.name}</strong>
                           </div>
                           <span className="pill stopped">
-                            Профилей: {usedBy.length}
+                            {tr(lang, "Профилей", "Profiles")}: {usedBy.length}
                           </span>
                         </div>
                         <div className="card-meta">
@@ -3167,7 +3230,7 @@ export default function App() {
                           {item.note && <div className="card-path">{item.note}</div>}
                           {usedBy.length > 0 && (
                             <div className="card-path">
-                              Используют:{" "}
+                              {tr(lang, "Используют", "Used by")}:{" "}
                               {usedBy.map((u) => u.name).join(", ")}
                             </div>
                           )}
@@ -3189,8 +3252,8 @@ export default function App() {
                             disabled={testingKey !== null}
                           >
                             {testingKey === `pool:${item.id}`
-                              ? "Проверка..."
-                              : "Тест"}
+                              ? tr(lang, "Проверка...", "Testing...")
+                              : tr(lang, "Тест", "Test")}
                           </button>
                           <button
                             type="button"
@@ -3201,14 +3264,14 @@ export default function App() {
                               setPoolNote(item.note ?? "");
                             }}
                           >
-                            Изм.
+                            {tr(lang, "Изм.", "Edit")}
                           </button>
                           <button
                             type="button"
                             className="btn-ghost"
                             onClick={() => handleDeleteProxyPool(item.id)}
                           >
-                            Удалить
+                            {tr(lang, "Удалить", "Delete")}
                           </button>
                         </div>
                       </div>
@@ -3224,10 +3287,19 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Команда 2.0 — Оркестратор агентов</h2>
+                  <h2>
+                    {tr(
+                      lang,
+                      "Команда 2.0 — Оркестратор агентов",
+                      "Team 2.0 — Agent Orchestrator"
+                    )}
+                  </h2>
                   <p className="v3-section-sub">
-                    Баланс квот 5ч, Kanban-очередь MCP (<code>agent_tasks</code>),
-                    граф <code>Git Worktree</code> и светофор конфликтов файлов
+                    {tr(
+                      lang,
+                      "Баланс квот 5ч, Kanban-очередь MCP (agent_tasks), граф Git Worktree и светофор конфликтов файлов",
+                      "5h quota balancing, MCP Kanban queue (agent_tasks), Git Worktree graph, and file conflict guard"
+                    )}
                   </p>
                 </div>
                 <div className="toolbar">
@@ -3235,9 +3307,8 @@ export default function App() {
                     type="button"
                     className="btn-primary"
                     onClick={() => void handleAutoDistributeTasks()}
-                    title="Назначить открытые задачи свободным аккаунтам с минимальной нагрузкой за 5ч"
                   >
-                    ⚡ Авто-распределить
+                    {tr(lang, "⚡ Авто-распределить", "⚡ Auto-Distribute")}
                   </button>
                   <button
                     type="button"
@@ -3245,18 +3316,16 @@ export default function App() {
                       void handleLoadBrief(taskScope);
                       setShowBriefEditor((v) => !v);
                     }}
-                    title="Закреплённые цель и правила проекта (передаются агентам через MCP project_brief_get)"
                   >
-                    Брифинг проекта
+                    {tr(lang, "Брифинг проекта", "Project Brief")}
                   </button>
                   <select
                     value={taskAssignee}
                     onChange={(e) => setTaskAssignee(e.target.value)}
-                    title="Профиль по умолчанию для ручных действий"
                   >
                     {profiles.map((p) => (
                       <option key={p.name} value={p.name}>
-                        Агент: {p.name} [{engineBadge(p.engine ?? "antigravity")}]
+                        {tr(lang, "Агент", "Agent")}: {p.name} [{engineBadge(p.engine ?? "antigravity")}]
                       </option>
                     ))}
                   </select>
@@ -3267,11 +3336,13 @@ export default function App() {
                 <div className="panel-box" style={{ padding: "12px 14px" }}>
                   <div className="card-head" style={{ marginBottom: showBriefEditor ? 8 : 0 }}>
                     <div>
-                      <strong>Брифинг проекта [{taskScope || "global"}]</strong>
+                      <strong>
+                        {tr(lang, "Брифинг проекта", "Project Brief")} [{taskScope || "global"}]
+                      </strong>
                       {!showBriefEditor && briefGoal && (
                         <span className="card-path" style={{ marginLeft: 8 }}>
-                          Цель: {briefGoal}
-                          {briefRules ? ` · Правила: ${briefRules}` : ""}
+                          {tr(lang, "Цель", "Goal")}: {briefGoal}
+                          {briefRules ? ` · ${tr(lang, "Правила", "Rules")}: ${briefRules}` : ""}
                         </span>
                       )}
                     </div>
@@ -3280,7 +3351,9 @@ export default function App() {
                       className="btn-ghost"
                       onClick={() => setShowBriefEditor((v) => !v)}
                     >
-                      {showBriefEditor ? "Свернуть" : "Редактировать"}
+                      {showBriefEditor
+                        ? tr(lang, "Свернуть", "Collapse")
+                        : tr(lang, "Редактировать", "Edit")}
                     </button>
                   </div>
                   {showBriefEditor && (
@@ -3293,14 +3366,18 @@ export default function App() {
                             setTaskScope(e.target.value);
                             void handleLoadBrief(e.target.value);
                           }}
-                          placeholder="Scope проекта (global / antipod)"
+                          placeholder={tr(lang, "Scope проекта (global / antipod)", "Project scope (global / antipod)")}
                           style={{ maxWidth: 200 }}
                         />
                         <input
                           type="text"
                           value={briefGoal}
                           onChange={(e) => setBriefGoal(e.target.value)}
-                          placeholder="Главная цель проекта (доступна агентам через project_brief_get)..."
+                          placeholder={tr(
+                            lang,
+                            "Главная цель проекта (доступна агентам через project_brief_get)...",
+                            "Main project goal (shared with agents via project_brief_get)..."
+                          )}
                         />
                       </div>
                       <div className="form-row">
@@ -3308,10 +3385,14 @@ export default function App() {
                           type="text"
                           value={briefRules}
                           onChange={(e) => setBriefRules(e.target.value)}
-                          placeholder="Правила, стек и ограничения (например: Rust без unwrap, минимальные правки)..."
+                          placeholder={tr(
+                            lang,
+                            "Правила, стек и ограничения (например: Rust без unwrap, минимальные правки)...",
+                            "Rules, stack & constraints (e.g. Rust without unwrap, minimal diffs)..."
+                          )}
                         />
                         <button type="submit" className="btn-primary">
-                          Сохранить брифинг
+                          {tr(lang, "Сохранить брифинг", "Save brief")}
                         </button>
                       </div>
                     </form>
@@ -3342,15 +3423,25 @@ export default function App() {
                           <strong>{p.name}</strong>
                         </div>
                         <span className={isRunning ? "pill running" : "pill stopped"}>
-                          {isRunning ? "В сети" : "Свободен"}
+                          {isRunning
+                            ? tr(lang, "В сети", "Running")
+                            : tr(lang, "Свободен", "Idle")}
                         </span>
                       </div>
                       <div className="store-meta-row">
                         <span>{suggestedRoleLabel(p)}</span>
-                        <span>Задач: {activeTasks.length}</span>
+                        <span>
+                          {tr(lang, "Задач", "Tasks")}: {activeTasks.length}
+                        </span>
                       </div>
                       <div className="store-meta-row">
-                        <span>Активность 5ч ({p.recent_turns_5h} шагов)</span>
+                        <span>
+                          {tr(
+                            lang,
+                            `Активность 5ч (${p.recent_turns_5h} шагов)`,
+                            `5h Activity (${p.recent_turns_5h} turns)`
+                          )}
+                        </span>
                         <span>{pct}%</span>
                       </div>
                       <div className="quota-track">
@@ -3369,14 +3460,16 @@ export default function App() {
                             isRunning ? handleFocus(p.name) : handleLaunch(p.name)
                           }
                         >
-                          {isRunning ? "Фокус" : "Запуск"}
+                          {isRunning
+                            ? tr(lang, "Фокус", "Focus")
+                            : tr(lang, "Запуск", "Launch")}
                         </button>
                         <button
                           type="button"
                           className="btn-ghost"
                           onClick={() => handleOpenHandoff(p.name)}
                         >
-                          Эстафета
+                          {tr(lang, "Эстафета", "Relay")}
                         </button>
                       </div>
                     </div>
@@ -3390,7 +3483,7 @@ export default function App() {
                   className={`store-pill ${teamTab === "board" ? "active" : ""}`}
                   onClick={() => setTeamTab("board")}
                 >
-                  1. Kanban-доска ({agentTasks.length})
+                  {tr(lang, "1. Kanban-доска", "1. Kanban Board")} ({agentTasks.length})
                 </button>
                 <button
                   type="button"
@@ -3402,14 +3495,16 @@ export default function App() {
                     }
                   }}
                 >
-                  2. Граф Worktree и Светофор ({wtOverlaps.length} конфл.)
+                  {tr(lang, "2. Граф Worktree и Светофор", "2. Worktree Graph & Locks")} (
+                  {wtOverlaps.length} {tr(lang, "конфл.", "overlaps")})
                 </button>
                 <button
                   type="button"
                   className={`store-pill ${teamTab === "pipeline" ? "active" : ""}`}
                   onClick={() => setTeamTab("pipeline")}
                 >
-                  3. Конвейер эстафеты и Лента ({teamEvents.length})
+                  {tr(lang, "3. Конвейер эстафеты и Лента", "3. Relay Pipeline & Feed")} (
+                  {teamEvents.length})
                 </button>
               </div>
 
@@ -3422,7 +3517,7 @@ export default function App() {
                           type="text"
                           value={taskTitle}
                           onChange={(e) => setTaskTitle(e.target.value)}
-                          placeholder="Новая подзадача для команды..."
+                          placeholder={tr(lang, "Новая подзадача для команды...", "New subtask for the team...")}
                           required
                         />
                         <select
@@ -3434,15 +3529,15 @@ export default function App() {
                           }
                           style={{ maxWidth: 190 }}
                         >
-                          <option value="arch">Роль: Архитектура</option>
-                          <option value="code">Роль: Код / Рутина</option>
-                          <option value="review">Роль: Ревью / Тесты</option>
+                          <option value="arch">{tr(lang, "Роль: Архитектура", "Role: Architect")}</option>
+                          <option value="code">{tr(lang, "Роль: Код / Рутина", "Role: Code / Routine")}</option>
+                          <option value="review">{tr(lang, "Роль: Ревью / Тесты", "Role: Review / QA")}</option>
                         </select>
                         <input
                           type="text"
                           value={taskScope}
                           onChange={(e) => setTaskScope(e.target.value)}
-                          placeholder="Проект (global)"
+                          placeholder={tr(lang, "Проект (global)", "Project (global)")}
                           style={{ maxWidth: 150 }}
                         />
                       </div>
@@ -3451,30 +3546,30 @@ export default function App() {
                           type="text"
                           value={taskDesc}
                           onChange={(e) => setTaskDesc(e.target.value)}
-                          placeholder="Критерии приёмки..."
+                          placeholder={tr(lang, "Критерии приёмки...", "Acceptance criteria...")}
                         />
                         <input
                           type="text"
                           value={taskFiles}
                           onChange={(e) => setTaskFiles(e.target.value)}
-                          placeholder="Бронь файлов (напр.: src/App.tsx)"
+                          placeholder={tr(lang, "Бронь файлов (напр.: src/App.tsx)", "Soft-lock files (e.g. src/App.tsx)")}
                         />
                         <input
                           type="text"
                           value={taskBranch}
                           onChange={(e) => setTaskBranch(e.target.value)}
-                          placeholder="Ветка (опц.)"
+                          placeholder={tr(lang, "Ветка (опц.)", "Branch (opt.)")}
                           style={{ maxWidth: 150 }}
                         />
                         <input
                           type="text"
                           value={taskPipelineNext}
                           onChange={(e) => setTaskPipelineNext(e.target.value)}
-                          placeholder="Передать далее -> (профиль)"
+                          placeholder={tr(lang, "Передать далее -> (профиль)", "Handoff next -> (profile)")}
                           style={{ maxWidth: 175 }}
                         />
                         <button type="submit" className="btn-primary">
-                          + Добавить
+                          {tr(lang, "+ Добавить", "+ Add")}
                         </button>
                       </div>
                     </form>
@@ -3483,10 +3578,10 @@ export default function App() {
                   <div className="kanban-grid">
                     {(
                       [
-                        ["open", "Очередь"],
-                        ["claimed", "В работе"],
-                        ["review", "Ревью / Merge"],
-                        ["done", "Готово"],
+                        ["open", tr(lang, "Очередь", "Backlog")],
+                        ["claimed", tr(lang, "В работе", "In Progress")],
+                        ["review", tr(lang, "Ревью / Merge", "Review / Merge")],
+                        ["done", tr(lang, "Готово", "Done")],
                       ] as [string, string][]
                     ).map(([colStatus, colLabel]) => {
                       const items = agentTasks.filter(
@@ -3500,7 +3595,7 @@ export default function App() {
                           </div>
                           {items.length === 0 ? (
                             <div className="card-path" style={{ padding: "12px 4px" }}>
-                              Пусто
+                              {tr(lang, "Пусто", "Empty")}
                             </div>
                           ) : (
                             items.map((t) => {
@@ -3514,13 +3609,13 @@ export default function App() {
                                       #{t.id} {t.title}
                                     </strong>
                                     <span className="perm-chip">
-                                      {t.role_tag || "code"}
+                                      {roleTagLabel(lang, t.role_tag || "code")}
                                     </span>
                                   </div>
                                   <div className="store-meta-row">
                                     <span>
                                       {t.assigned_to
-                                        ? `Агент: ${t.assigned_to}`
+                                        ? `${tr(lang, "Агент", "Agent")}: ${t.assigned_to}`
                                         : `Scope: ${t.scope}`}
                                     </span>
                                     {t.branch_name && <code>{t.branch_name}</code>}
@@ -3530,7 +3625,7 @@ export default function App() {
                                   )}
                                   {t.claimed_files && (
                                     <div className="card-path">
-                                      Бронь: {t.claimed_files}
+                                      {tr(lang, "Бронь", "Lock")}: {t.claimed_files}
                                     </div>
                                   )}
                                   {t.result_summary && (
@@ -3548,7 +3643,7 @@ export default function App() {
                                           [t.id]: e.target.value,
                                         }))
                                       }
-                                      placeholder="Итог / комментарий..."
+                                      placeholder={tr(lang, "Итог / комментарий...", "Summary / note...")}
                                       style={{ fontSize: 11.5, padding: "4px 7px" }}
                                     />
                                   )}
@@ -3563,13 +3658,8 @@ export default function App() {
                                             suggested?.name
                                           )
                                         }
-                                        title={
-                                          suggested
-                                            ? `Назначить оптимальному профилю: ${suggested.name}`
-                                            : "Взять в работу"
-                                        }
                                       >
-                                        Взять ({suggested?.name ?? taskAssignee})
+                                        {tr(lang, "Взять", "Claim")} ({suggested?.name ?? taskAssignee})
                                       </button>
                                     )}
                                     {colStatus === "claimed" && (
@@ -3584,7 +3674,7 @@ export default function App() {
                                           )
                                         }
                                       >
-                                        На ревью →
+                                        {tr(lang, "На ревью →", "To Review →")}
                                       </button>
                                     )}
                                     {(colStatus === "claimed" ||
@@ -3595,7 +3685,7 @@ export default function App() {
                                           void handleCompleteAgentTask(t.id)
                                         }
                                       >
-                                        Готово ✓
+                                        {tr(lang, "Готово ✓", "Done ✓")}
                                       </button>
                                     )}
                                     {(t.pipeline_next || t.assigned_to) && (
@@ -3613,9 +3703,8 @@ export default function App() {
                                               ""
                                           );
                                         }}
-                                        title="Передать эстафету следующему профилю"
                                       >
-                                        Эстафета
+                                        {tr(lang, "Эстафета", "Relay")}
                                       </button>
                                     )}
                                     <button
@@ -3641,7 +3730,13 @@ export default function App() {
 
               {teamTab === "branches" && (
                 <div className="panel-box">
-                  <h3>Топология Git Worktree, Светофор файлов и Merge</h3>
+                  <h3>
+                    {tr(
+                      lang,
+                      "Топология Git Worktree, Светофор файлов и Merge",
+                      "Git Worktree Topology, File Conflict Guard & Merge"
+                    )}
+                  </h3>
                   <div className="form-row">
                     <select
                       value={wtRepoPath}
@@ -3650,7 +3745,7 @@ export default function App() {
                         void handleLoadWorktrees(e.target.value);
                       }}
                     >
-                      <option value="">-- Выберите проект --</option>
+                      <option value="">{tr(lang, "-- Выберите проект --", "-- Select project --")}</option>
                       {combinedWorkspaces.map((ws) => (
                         <option key={ws.path} value={ws.path}>
                           {ws.name} — {ws.path}
@@ -3661,7 +3756,7 @@ export default function App() {
                       type="text"
                       value={wtRepoPath}
                       onChange={(e) => setWtRepoPath(e.target.value)}
-                      placeholder="Путь к Git-репозиторию"
+                      placeholder={tr(lang, "Путь к Git-репозиторию", "Git repository path")}
                     />
                     <button
                       type="button"
@@ -3669,7 +3764,9 @@ export default function App() {
                       onClick={() => void handleLoadWorktrees()}
                       disabled={!wtRepoPath.trim() || wtLoading}
                     >
-                      {wtLoading ? "Сканирование..." : "Проверить ветки"}
+                      {wtLoading
+                        ? tr(lang, "Сканирование...", "Scanning...")
+                        : tr(lang, "Проверить ветки", "Inspect Branches")}
                     </button>
                   </div>
 
@@ -3698,7 +3795,7 @@ export default function App() {
                           fontSize="12"
                           fontWeight="600"
                         >
-                          {worktrees.find((w) => w.is_main)?.branch ?? "main"} (базовая)
+                          {worktrees.find((w) => w.is_main)?.branch ?? "main"} ({tr(lang, "базовая", "base")})
                         </text>
                         {worktrees
                           .filter((w) => !w.is_main)
@@ -3728,9 +3825,9 @@ export default function App() {
                                   fontSize="12"
                                   fontWeight="600"
                                 >
-                                  {wt.branch} · +{wt.ahead_commits} комм. · файлов:{" "}
-                                  {wt.changed_files.length}
-                                  {hasConflict ? " (пересечение!)" : ""}
+                                  {wt.branch} · +{wt.ahead_commits} {tr(lang, "комм.", "commits")} ·{" "}
+                                  {tr(lang, "файлов", "files")}: {wt.changed_files.length}
+                                  {hasConflict ? tr(lang, " (пересечение!)", " (overlap!)") : ""}
                                 </text>
                               </g>
                             );
@@ -3742,17 +3839,28 @@ export default function App() {
                   {/* File Overlap & Lock Guard */}
                   {(wtOverlaps.length > 0 || fileLocks.length > 0) && (
                     <div className="overlap-box" style={{ marginTop: 10 }}>
-                      <strong>Светофор пересечения файлов и бронь агентов:</strong>
+                      <strong>
+                        {tr(
+                          lang,
+                          "Светофор пересечения файлов и бронь агентов:",
+                          "File Conflict Guard & Active Task Locks:"
+                        )}
+                      </strong>
                       {wtOverlaps.map((ov) => (
                         <div key={ov.file}>
-                          ⚠ <code>{ov.file}</code> изменён сразу в ветках:{" "}
-                          <strong>{ov.branches.join(", ")}</strong> — влейте первую
-                          ветку и обновите вторую перед Merge.
+                          ⚠ <code>{ov.file}</code>{" "}
+                          {tr(lang, "изменён сразу в ветках:", "modified in branches:")}{" "}
+                          <strong>{ov.branches.join(", ")}</strong> —{" "}
+                          {tr(
+                            lang,
+                            "влейте первую ветку и обновите вторую перед Merge.",
+                            "merge the first branch and rebase the second before merging."
+                          )}
                         </div>
                       ))}
                       {fileLocks.map((lk) => (
                         <div key={lk.task_id}>
-                          🔒 Задача #{lk.task_id} ({lk.assigned_to}):{" "}
+                          🔒 {tr(lang, "Задача", "Task")} #{lk.task_id} ({lk.assigned_to}):{" "}
                           <code>{lk.files.join(", ")}</code>
                         </div>
                       ))}
@@ -3766,15 +3874,24 @@ export default function App() {
                         checked={wtRemoveAfterMerge}
                         onChange={(e) => setWtRemoveAfterMerge(e.target.checked)}
                       />
-                      <span>Удалять worktree и ветку после успешного Merge</span>
+                      <span>
+                        {tr(
+                          lang,
+                          "Удалять worktree и ветку после успешного Merge",
+                          "Remove worktree and branch after successful Merge"
+                        )}
+                      </span>
                     </label>
                   </div>
 
                   <div className="log-list" style={{ marginTop: 10 }}>
                     {worktrees.length === 0 ? (
                       <div>
-                        Нет активных worktree (выберите Git-репозиторий и нажмите
-                        «Проверить ветки»).
+                        {tr(
+                          lang,
+                          "Нет активных worktree (выберите Git-репозиторий и нажмите «Проверить ветки»).",
+                          "No active worktrees found (select a Git repo and click Inspect Branches)."
+                        )}
                       </div>
                     ) : (
                       worktrees.map((wt) => (
@@ -3784,18 +3901,21 @@ export default function App() {
                               <strong>{wt.branch}</strong>{" "}
                               <span className="card-path">[{wt.head}]</span>{" "}
                               {wt.is_main && (
-                                <span className="pill stopped">Основной</span>
+                                <span className="pill stopped">
+                                  {tr(lang, "Основной", "Main")}
+                                </span>
                               )}
                             </div>
                             <div>
                               {wt.dirty_files > 0 && (
                                 <span className="pill warn">
-                                  Несохранённых: {wt.dirty_files}
+                                  {tr(lang, "Несохранённых", "Dirty")}: {wt.dirty_files}
                                 </span>
                               )}{" "}
                               {!wt.is_main && (
                                 <span className="pill running">
-                                  +{wt.ahead_commits} комм. · {wt.changed_files.length} файл.
+                                  +{wt.ahead_commits} {tr(lang, "комм.", "commits")} ·{" "}
+                                  {wt.changed_files.length} {tr(lang, "файл.", "files")}
                                 </span>
                               )}
                             </div>
@@ -3818,7 +3938,7 @@ export default function App() {
                                 disabled={busy || wt.dirty_files > 0}
                                 onClick={() => void handleMergeWorktree(wt)}
                               >
-                                Merge «{wt.branch}» в основную
+                                Merge «{wt.branch}» {tr(lang, "в основную", "into main")}
                               </button>
                             </div>
                           )}
@@ -3832,43 +3952,49 @@ export default function App() {
               {teamTab === "pipeline" && (
                 <>
                   <div className="panel-box">
-                    <h3>Конвейер эстафеты (автоматика стадий команды)</h3>
+                    <h3>
+                      {tr(lang, "Конвейер эстафеты (автоматика стадий команды)", "Relay Pipeline (Team Stage Flow)")}
+                    </h3>
                     <div className="pipeline-grid">
                       {(
                         [
                           [
-                            "1. План и Бриф",
+                            tr(lang, "1. План и Бриф", "1. Plan & Brief"),
                             agentTasks.some((t) => t.role_tag === "arch" && t.status === "claimed")
                               ? "active"
                               : agentTasks.some((t) => t.role_tag === "arch" && t.status === "done")
                               ? "done"
                               : "idle",
-                            "Задачи архитектуры и общий брифинг (project_brief_get)",
+                            tr(
+                              lang,
+                              "Задачи архитектуры и общий брифинг (project_brief_get)",
+                              "Architecture tasks & shared briefing (project_brief_get)"
+                            ),
                           ],
                           [
-                            "2. Код в Worktree",
+                            tr(lang, "2. Код в Worktree", "2. Code in Worktree"),
                             agentTasks.some((t) => t.status === "claimed")
                               ? "active"
                               : agentTasks.some((t) => t.status === "review" || t.status === "done")
                               ? "done"
                               : "idle",
-                            `В работе: ${agentTasks.filter((t) => t.status === "claimed").length}`,
+                            `${tr(lang, "В работе", "In Progress")}: ${agentTasks.filter((t) => t.status === "claimed").length}`,
                           ],
                           [
-                            "3. Ревью / Проверка",
+                            tr(lang, "3. Ревью / Проверка", "3. Review / QA"),
                             agentTasks.some((t) => t.status === "review")
                               ? "active"
                               : agentTasks.some((t) => t.status === "done")
                               ? "done"
                               : "idle",
-                            `Ожидает ревью: ${agentTasks.filter((t) => t.status === "review").length}`,
+                            `${tr(lang, "Ожидает ревью", "Awaiting review")}: ${agentTasks.filter((t) => t.status === "review").length}`,
                           ],
                           [
-                            "4. Merge в main",
+                            tr(lang, "4. Merge в main", "4. Merge to main"),
                             worktrees.some((w) => !w.is_main && w.ahead_commits > 0)
                               ? "active"
                               : "done",
-                            `Готовых веток: ${worktrees.filter((w) => !w.is_main && w.ahead_commits > 0).length}`,
+                            `${tr(lang, "Готовых веток", "Ready branches")}: ${worktrees.filter((w) => !w.is_main && w.ahead_commits > 0).length}`,
                           ],
                         ] as [string, string, string][]
                       ).map(([title, st, sub]) => (
@@ -3881,10 +4007,10 @@ export default function App() {
                   </div>
 
                   <div className="panel-box">
-                    <h3>Живая лента событий команды (SQLite MCP)</h3>
+                    <h3>{tr(lang, "Живая лента событий команды (SQLite MCP)", "Live Team Event Feed (SQLite MCP)")}</h3>
                     <div className="log-list">
                       {teamEvents.length === 0 ? (
-                        <div>Событий пока нет.</div>
+                        <div>{tr(lang, "Событий пока нет.", "No events yet.")}</div>
                       ) : (
                         teamEvents.map((ev) => (
                           <div key={ev.id} className="search-hit">
@@ -3894,7 +4020,7 @@ export default function App() {
                                 {ev.details}
                               </span>
                               <span className="card-path">
-                                {formatRelativeTime(ev.created_at)}
+                                {formatRelativeTimeLang(ev.created_at, lang)}
                               </span>
                             </div>
                           </div>
@@ -3912,10 +4038,13 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Память и Эстафета</h2>
+                  <h2>{tr(lang, "Память и Эстафета", "Memory & Relay")}</h2>
                   <p className="v3-section-sub">
-                    Общая база знаний <code>antipod-memory</code> (SQLite FTS5) и
-                    перенос веток между аккаунтами
+                    {tr(
+                      lang,
+                      "Общая база знаний antipod-memory (SQLite FTS5) и перенос веток между аккаунтами",
+                      "Shared antipod-memory knowledge base (SQLite FTS5) and cross-account branch handoff"
+                    )}
                   </p>
                 </div>
                 <div className="toolbar">
@@ -3924,14 +4053,14 @@ export default function App() {
                     className={memoryTab === "search" ? "btn-primary" : ""}
                     onClick={() => setMemoryTab("search")}
                   >
-                    Поиск по чатам
+                    {tr(lang, "Поиск по чатам", "Chat Search")}
                   </button>
                   <button
                     type="button"
                     className={memoryTab === "cards" ? "btn-primary" : ""}
                     onClick={() => setMemoryTab("cards")}
                   >
-                    Карточки памяти ({memoryCards.length})
+                    {tr(lang, "Карточки памяти", "Memory Cards")} ({memoryCards.length})
                   </button>
                 </div>
               </div>
@@ -3943,24 +4072,31 @@ export default function App() {
                       type="text"
                       value={chatQuery}
                       onChange={(e) => setChatQuery(e.target.value)}
-                      placeholder="Поиск по артефактам и задачам всех профилей (SQLite FTS5)..."
+                      placeholder={tr(
+                        lang,
+                        "Поиск по артефактам и задачам всех профилей (SQLite FTS5)...",
+                        "Search chat artifacts and tasks across all profiles (SQLite FTS5)..."
+                      )}
                     />
                     <button type="submit" className="btn-primary">
-                      Искать
+                      {tr(lang, "Искать", "Search")}
                     </button>
                     <button
                       type="button"
                       onClick={handleReindexChats}
                       disabled={busy}
                     >
-                      Обновить индекс
+                      {tr(lang, "Обновить индекс", "Reindex")}
                     </button>
                   </form>
                   <div className="log-list">
                     {chatHits.length === 0 ? (
                       <div>
-                        Ничего не найдено. Нажмите «Обновить индекс» для
-                        сканирования всех профилей.
+                        {tr(
+                          lang,
+                          "Ничего не найдено. Нажмите «Обновить индекс» для сканирования всех профилей.",
+                          "No results. Click Reindex to scan all profiles."
+                        )}
                       </div>
                     ) : (
                       chatHits.map((hit, idx) => {
@@ -3979,14 +4115,14 @@ export default function App() {
                                   type="button"
                                   onClick={() => handleFocus(hit.profile_name)}
                                 >
-                                  Фокус на {hit.profile_name}
+                                  {tr(lang, "Фокус на", "Focus")} {hit.profile_name}
                                 </button>
                               ) : (
                                 <button
                                   type="button"
                                   onClick={() => handleLaunch(hit.profile_name)}
                                 >
-                                  Запустить {hit.profile_name}
+                                  {tr(lang, "Запустить", "Launch")} {hit.profile_name}
                                 </button>
                               )}
                               <button
@@ -3994,7 +4130,7 @@ export default function App() {
                                 className="btn-ghost"
                                 onClick={() => handleOpenHandoff(hit.profile_name)}
                               >
-                                Эстафета
+                                {tr(lang, "Эстафета", "Relay")}
                               </button>
                             </div>
                           </div>
@@ -4013,20 +4149,20 @@ export default function App() {
                         type="text"
                         value={memTitle}
                         onChange={(e) => setMemTitle(e.target.value)}
-                        placeholder="Заголовок правила/решения"
+                        placeholder={tr(lang, "Заголовок правила/решения", "Decision/rule title")}
                         required
                       />
                       <input
                         type="text"
                         value={memScope}
                         onChange={(e) => setMemScope(e.target.value)}
-                        placeholder="Область (global или имя проекта)"
+                        placeholder={tr(lang, "Область (global или имя проекта)", "Scope (global or project name)")}
                       />
                       <input
                         type="text"
                         value={memTags}
                         onChange={(e) => setMemTags(e.target.value)}
-                        placeholder="Теги (через запятую)"
+                        placeholder={tr(lang, "Теги (через запятую)", "Tags (comma-separated)")}
                       />
                     </div>
                     <div className="form-row" style={{ marginTop: 8 }}>
@@ -4034,17 +4170,21 @@ export default function App() {
                         type="text"
                         value={memContent}
                         onChange={(e) => setMemContent(e.target.value)}
-                        placeholder="Суть решения или правила для всех аккаунтов..."
+                        placeholder={tr(
+                          lang,
+                          "Суть решения или правила для всех аккаунтов...",
+                          "Rule or decision shared across all accounts..."
+                        )}
                         required
                       />
                       <button type="submit" className="btn-primary">
-                        Добавить карточку
+                        {tr(lang, "Добавить карточку", "Add Card")}
                       </button>
                     </div>
                   </form>
                   <div className="log-list">
                     {memoryCards.length === 0 ? (
-                      <div>Карточек памяти пока нет.</div>
+                      <div>{tr(lang, "Карточек памяти пока нет.", "No memory cards yet.")}</div>
                     ) : (
                       memoryCards.map((card) => (
                         <div key={card.id} className="search-hit">
@@ -4053,7 +4193,7 @@ export default function App() {
                               #{card.id} [{card.scope}] {card.title}
                             </strong>{" "}
                             <span className="card-path">
-                              (источник: {card.source_profile})
+                              ({tr(lang, "источник", "source")}: {card.source_profile})
                             </span>
                           </div>
                           <div>{card.content}</div>
@@ -4063,7 +4203,7 @@ export default function App() {
                               className="btn-ghost"
                               onClick={() => handleDeleteMemoryCard(card.id)}
                             >
-                              Удалить
+                              {tr(lang, "Удалить", "Delete")}
                             </button>
                           </div>
                         </div>
@@ -4089,11 +4229,14 @@ export default function App() {
                 return false;
               }
               if (!q) return true;
+              const loc = localizeStoreItem(item, lang);
               return (
-                item.name.toLowerCase().includes(q) ||
-                item.summary.toLowerCase().includes(q) ||
-                item.description.toLowerCase().includes(q) ||
-                item.permissions.some((pm) => pm.toLowerCase().includes(q))
+                loc.name.toLowerCase().includes(q) ||
+                loc.summary.toLowerCase().includes(q) ||
+                loc.description.toLowerCase().includes(q) ||
+                item.permissions.some((pm) =>
+                  permLabel(lang, pm).toLowerCase().includes(q)
+                )
               );
             });
             return (
@@ -4102,9 +4245,11 @@ export default function App() {
                   <div>
                     <h2>AntiPod Store</h2>
                     <p className="v3-section-sub">
-                      Каталог скиллов (<code>SKILL.md</code>) и MCP-серверов с
-                      правами доступа, локальным кэшем и установкой по профилям и
-                      тегам
+                      {tr(
+                        lang,
+                        "Каталог скиллов (SKILL.md) и MCP-серверов с правами доступа, локальным кэшем и установкой по профилям и тегам",
+                        "Catalog of SKILL.md workflows and MCP servers with permissions, local cache, and 1-click install per profile or tag"
+                      )}
                     </p>
                   </div>
                   <button
@@ -4112,7 +4257,7 @@ export default function App() {
                     className="btn-primary"
                     onClick={() => setShowNewSkillModal(true)}
                   >
-                    + Сохранить как скилл
+                    {tr(lang, "+ Сохранить как скилл", "+ Save as Skill")}
                   </button>
                 </div>
 
@@ -4120,10 +4265,10 @@ export default function App() {
                   <div className="store-pills">
                     {(
                       [
-                        ["all", `Все (${storeItems.length})`],
+                        ["all", `${tr(lang, "Все", "All")} (${storeItems.length})`],
                         [
                           "skill",
-                          `Скиллы (${storeItems.filter((i) => i.kind === "skill").length})`,
+                          `${tr(lang, "Скиллы", "Skills")} (${storeItems.filter((i) => i.kind === "skill").length})`,
                         ],
                         [
                           "mcp",
@@ -4131,11 +4276,11 @@ export default function App() {
                         ],
                         [
                           "user",
-                          `Мои скиллы (${storeItems.filter((i) => i.source === "user").length})`,
+                          `${tr(lang, "Мои скиллы", "My Skills")} (${storeItems.filter((i) => i.source === "user").length})`,
                         ],
                         [
                           "installed",
-                          `Установленные (${storeItems.filter((i) => i.installed_in.length > 0).length})`,
+                          `${tr(lang, "Установленные", "Installed")} (${storeItems.filter((i) => i.installed_in.length > 0).length})`,
                         ],
                       ] as [StoreFilter, string][]
                     ).map(([key, label]) => (
@@ -4154,73 +4299,81 @@ export default function App() {
                     className="store-search"
                     value={storeSearch}
                     onChange={(e) => setStoreSearch(e.target.value)}
-                    placeholder="Поиск по скиллам, MCP, правам..."
+                    placeholder={tr(
+                      lang,
+                      "Поиск по скиллам, MCP, правам...",
+                      "Search skills, MCP servers, permissions..."
+                    )}
                   />
                 </div>
 
                 {filteredStore.length === 0 ? (
                   <div className="empty">
-                    <p>По выбранному фильтру ничего не найдено.</p>
+                    <p>{tr(lang, "По выбранному фильтру ничего не найдено.", "No items match the current filter.")}</p>
                   </div>
                 ) : (
                   <section className="grid">
-                    {filteredStore.map((item) => (
-                      <div
-                        className="card store-card"
-                        key={item.id}
-                        onClick={() => handleOpenStoreItem(item)}
-                      >
-                        <div className="card-head">
-                          <div className="card-title">
-                            <span
-                              className="engine-badge"
-                              title={
-                                item.kind === "skill"
-                                  ? "Инструкция SKILL.md"
-                                  : "MCP-сервер"
-                              }
-                            >
-                              {item.kind === "skill" ? "SKILL" : "MCP"}
-                            </span>
-                            <strong>{item.name}</strong>
-                          </div>
-                          {item.installed_in.length > 0 ? (
-                            <span className="pill running">
-                              Уст.: {item.installed_in.length}
-                            </span>
-                          ) : (
-                            <span className="pill stopped">Доступно</span>
-                          )}
-                        </div>
-                        <div className="card-meta">
-                          <div className="card-sub">{item.summary}</div>
-                          <div className="store-perms">
-                            {item.permissions.map((perm) => (
-                              <span
-                                key={perm}
-                                className={`perm-chip ${
-                                  perm === "Терминал" || perm === "API-ключ"
-                                    ? "warn"
-                                    : ""
-                                }`}
-                              >
-                                {perm}
+                    {filteredStore.map((item) => {
+                      const loc = localizeStoreItem(item, lang);
+                      return (
+                        <div
+                          className="card store-card"
+                          key={item.id}
+                          onClick={() => handleOpenStoreItem(item)}
+                        >
+                          <div className="card-head">
+                            <div className="card-title">
+                              <span className="engine-badge">
+                                {item.kind === "skill" ? "SKILL" : "MCP"}
                               </span>
-                            ))}
-                            {item.source === "user" && (
-                              <span className="perm-chip">Мой скилл</span>
+                              <strong>{loc.name}</strong>
+                            </div>
+                            {item.installed_in.length > 0 ? (
+                              <span className="pill running">
+                                {tr(lang, "Уст.", "Inst.")}: {item.installed_in.length}
+                              </span>
+                            ) : (
+                              <span className="pill stopped">
+                                {tr(lang, "Доступно", "Available")}
+                              </span>
                             )}
                           </div>
-                          <div className="store-meta-row">
-                            <span>~{item.token_estimate} токенов</span>
-                            <span>
-                              v{item.version} ·{" "}
-                              {item.cached ? "Кэш ✓" : item.source}
-                            </span>
+                          <div className="card-meta">
+                            <div className="card-sub">{loc.summary}</div>
+                            <div className="store-perms">
+                              {item.permissions.map((perm) => (
+                                <span
+                                  key={perm}
+                                  className={`perm-chip ${
+                                    perm === "Терминал" || perm === "API-ключ"
+                                      ? "warn"
+                                      : ""
+                                  }`}
+                                >
+                                  {permLabel(lang, perm)}
+                                </span>
+                              ))}
+                              {item.source === "user" && (
+                                <span className="perm-chip">
+                                  {tr(lang, "Мой скилл", "Custom")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="store-meta-row">
+                              <span>
+                                ~{item.token_estimate} {tr(lang, "токенов", "tokens")}
+                              </span>
+                              <span>
+                                v{item.version} ·{" "}
+                                {item.cached
+                                  ? tr(lang, "Кэш ✓", "Cached ✓")
+                                  : item.source}
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </section>
                 )}
               </>
@@ -4232,10 +4385,13 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Активность и журнал событий</h2>
+                  <h2>{tr(lang, "Активность и журнал событий", "Activity & Event Log")}</h2>
                   <p className="v3-section-sub">
-                    Активно окон: {runningCount} · ОЗУ: {totalRamMb} MB · Шагов за
-                    5 часов: {total5hTurns}
+                    {tr(
+                      lang,
+                      `Активно окон: ${runningCount} · ОЗУ: ${totalRamMb} MB · Шагов за 5 часов: ${total5hTurns}`,
+                      `Active windows: ${runningCount} · RAM: ${totalRamMb} MB · Turns (5h): ${total5hTurns}`
+                    )}
                   </p>
                 </div>
                 <button
@@ -4243,13 +4399,13 @@ export default function App() {
                   className="btn-ghost"
                   onClick={handleClearLogs}
                 >
-                  Очистить журнал
+                  {tr(lang, "Очистить журнал", "Clear Log")}
                 </button>
               </div>
               <div className="panel-box">
                 <div className="log-list">
                   {logs.length === 0 ? (
-                    <div>Событий пока нет.</div>
+                    <div>{tr(lang, "Событий пока нет.", "No events recorded yet.")}</div>
                   ) : (
                     logs.map((line, idx) => <div key={idx}>{line}</div>)
                   )}
@@ -4263,15 +4419,21 @@ export default function App() {
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Настройки AntiPod v3</h2>
+                  <h2>{tr(lang, "Настройки AntiPod v3", "AntiPod v3 Settings")}</h2>
                   <p className="v3-section-sub">
-                    Локализация IDE, MCP-память, Антидетект API, обновления и бэкап
+                    {tr(
+                      lang,
+                      "Локализация IDE, MCP-память, Антидетект API, обновления и снимки",
+                      "IDE patch, MCP memory, Antidetect API, updates, and config snapshots"
+                    )}
                   </p>
                 </div>
               </div>
 
               <div className="panel-box">
-                <h3>Локализация Antigravity IDE и MCP-память</h3>
+                <h3>
+                  {tr(lang, "Локализация Antigravity IDE и MCP-память", "Antigravity IDE Patch & MCP Memory")}
+                </h3>
                 <div className="form-row">
                   <label className="toggle">
                     <input
@@ -4280,7 +4442,11 @@ export default function App() {
                       onChange={(e) => setEnableMcpMemory(e.target.checked)}
                     />
                     <span>
-                      Встроенный MCP <code>antipod-memory</code> во всех профилях
+                      {tr(
+                        lang,
+                        "Встроенный MCP antipod-memory во всех профилях",
+                        "Enable built-in antipod-memory MCP in all profiles"
+                      )}
                     </span>
                   </label>
                 </div>
@@ -4289,7 +4455,11 @@ export default function App() {
                     type="password"
                     value={geminiApiKey}
                     onChange={(e) => setGeminiApiKey(e.target.value)}
-                    placeholder="Gemini API Key (опц.) — для сжатия «Эстафеты»"
+                    placeholder={tr(
+                      lang,
+                      "Gemini API Key (опц.) — для сжатия «Эстафеты»",
+                      "Gemini API Key (opt.) — for Relay compression"
+                    )}
                   />
                   <button
                     type="button"
@@ -4297,18 +4467,18 @@ export default function App() {
                     onClick={() => handleSaveAssistantSettings(false)}
                     disabled={busy}
                   >
-                    Сохранить настройки
+                    {tr(lang, "Сохранить настройки", "Save Settings")}
                   </button>
                 </div>
                 <div className="form-row">
                   <span className="card-sub">
-                    Патч русификации Antigravity IDE:{" "}
+                    {tr(lang, "Патч русификации Antigravity IDE:", "Antigravity IDE RU patch:")}{" "}
                     <strong>
                       {!ruPatchStatus?.supported
-                        ? "Antigravity IDE не найден"
+                        ? tr(lang, "Antigravity IDE не найден", "Antigravity IDE not found")
                         : ruPatchStatus.patched
-                        ? "Применён"
-                        : "Не применён"}
+                        ? tr(lang, "Применён", "Applied")
+                        : tr(lang, "Не применён", "Not applied")}
                     </strong>
                   </span>
                   <button
@@ -4320,7 +4490,7 @@ export default function App() {
                     }}
                     disabled={busy || !ruPatchStatus?.supported}
                   >
-                    Применить патч RU
+                    {tr(lang, "Применить патч RU", "Apply RU Patch")}
                   </button>
                   <button
                     type="button"
@@ -4330,13 +4500,13 @@ export default function App() {
                     }}
                     disabled={busy || !ruPatchStatus?.patched}
                   >
-                    Откатить патч
+                    {tr(lang, "Откатить патч", "Rollback Patch")}
                   </button>
                 </div>
               </div>
 
               <div className="panel-box">
-                <h3>Антидетект-браузер (Local API)</h3>
+                <h3>{tr(lang, "Антидетект-браузер (Local API)", "Antidetect Browser (Local API)")}</h3>
                 <div className="form-row">
                   <select
                     value={provider}
@@ -4360,14 +4530,14 @@ export default function App() {
                     type="password"
                     value={mlApiToken}
                     onChange={(e) => setMlApiToken(e.target.value)}
-                    placeholder="API-токен (если требуется)"
+                    placeholder={tr(lang, "API-токен (если требуется)", "API token (if required)")}
                   />
                   <button
                     type="button"
                     onClick={handleSaveMostLogin}
                     disabled={mlLoading}
                   >
-                    Сохранить API
+                    {tr(lang, "Сохранить API", "Save API")}
                   </button>
                   <button
                     type="button"
@@ -4375,13 +4545,15 @@ export default function App() {
                     onClick={handleLoadMostLoginProfiles}
                     disabled={mlLoading}
                   >
-                    {mlLoading ? "Загрузка..." : "Загрузить профили"}
+                    {mlLoading
+                      ? tr(lang, "Загрузка...", "Loading...")
+                      : tr(lang, "Загрузить профили", "Load Profiles")}
                   </button>
                 </div>
               </div>
 
               <div className="panel-box">
-                <h3>Система, миграция и обновления</h3>
+                <h3>{tr(lang, "Система, миграция и обновления", "System, Migration & Updates")}</h3>
                 <div className="form-row">
                   <label className="toggle">
                     <input
@@ -4389,7 +4561,7 @@ export default function App() {
                       checked={interceptOauth}
                       onChange={handleToggleInterceptOauth}
                     />
-                    <span>Перехват OAuth</span>
+                    <span>{tr(lang, "Перехват OAuth", "Intercept OAuth")}</span>
                   </label>
                   <label className="toggle">
                     <input
@@ -4397,7 +4569,7 @@ export default function App() {
                       checked={autostart}
                       onChange={handleToggleAutostart}
                     />
-                    <span>Автозапуск с Windows</span>
+                    <span>{tr(lang, "Автозапуск с Windows", "Start with Windows")}</span>
                   </label>
                   <label className="toggle">
                     <input
@@ -4405,7 +4577,7 @@ export default function App() {
                       checked={watchMode}
                       onChange={handleToggleWatchMode}
                     />
-                    <span>Мониторинг прокси и сбоев</span>
+                    <span>{tr(lang, "Мониторинг прокси и сбоев", "Proxy & crash monitor")}</span>
                   </label>
                 </div>
                 <div className="toolbar">
@@ -4414,58 +4586,63 @@ export default function App() {
                     onClick={handlePrepareAntigravityUpdate}
                     disabled={busy}
                   >
-                    Обновить Antigravity (1 клик)
+                    {tr(lang, "Обновить Antigravity (1 клик)", "Update Antigravity (1-Click)")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowSystemImport(true)}
                     disabled={busy}
                   >
-                    Импорт из системы
+                    {tr(lang, "Импорт из системы", "Import System Account")}
                   </button>
                   <button
                     type="button"
                     onClick={handleExportBackup}
                     disabled={busy}
                   >
-                    Бэкап (профили + память)
+                    {tr(lang, "Бэкап (профили + память)", "Full Backup (Profiles + Memory)")}
                   </button>
                   <button
                     type="button"
                     onClick={handleExportConfig}
                     disabled={busy}
                   >
-                    Экспорт конфига
+                    {tr(lang, "Экспорт конфига", "Export Config")}
                   </button>
                   <button
                     type="button"
                     onClick={handleImportConfig}
                     disabled={busy}
                   >
-                    Импорт конфига
+                    {tr(lang, "Импорт конфига", "Import Config")}
                   </button>
                   <button
                     type="button"
                     onClick={handleCheckUpdates}
                     disabled={checkingUpdate}
                   >
-                    {checkingUpdate ? "Проверка..." : "Обновления AntiPod"}
+                    {checkingUpdate
+                      ? tr(lang, "Проверка...", "Checking...")
+                      : tr(lang, "Обновления AntiPod", "Check Updates")}
                   </button>
                 </div>
               </div>
 
               <div className="panel-box">
-                <h3>Снимки и откат конфигов (Snapshots)</h3>
+                <h3>{tr(lang, "Снимки и откат конфигов (Snapshots)", "Config Snapshots & Rollback")}</h3>
                 <p className="modal-desc" style={{ marginBottom: 10 }}>
-                  AntiPod автоматически сохраняет снимок <code>profiles.toml</code>{" "}
-                  и MCP-конфигов профилей перед установкой или удалением из Store.
+                  {tr(
+                    lang,
+                    "AntiPod автоматически сохраняет снимок profiles.toml и MCP-конфигов профилей перед установкой или удалением из Store.",
+                    "AntiPod automatically backs up profiles.toml and per-profile MCP configs before Store changes."
+                  )}
                 </p>
                 <div className="form-row">
                   <input
                     type="text"
                     value={snapReason}
                     onChange={(e) => setSnapReason(e.target.value)}
-                    placeholder="Комментарий к снимку (необязательно)"
+                    placeholder={tr(lang, "Комментарий к снимку (необязательно)", "Snapshot note (optional)")}
                   />
                   <button
                     type="button"
@@ -4473,12 +4650,12 @@ export default function App() {
                     onClick={() => void handleCreateSnapshot()}
                     disabled={busy}
                   >
-                    Создать снимок сейчас
+                    {tr(lang, "Создать снимок сейчас", "Create Snapshot")}
                   </button>
                 </div>
                 <div className="log-list" style={{ marginTop: 10 }}>
                   {snapshots.length === 0 ? (
-                    <div>Сохранённых снимков пока нет.</div>
+                    <div>{tr(lang, "Сохранённых снимков пока нет.", "No snapshots saved yet.")}</div>
                   ) : (
                     snapshots.map((snap) => (
                       <div key={snap.id} className="search-hit">
@@ -4486,11 +4663,11 @@ export default function App() {
                           <div>
                             <strong>{snap.reason}</strong>{" "}
                             <span className="card-path">
-                              ({snap.scope} · файлов: {snap.files_count})
+                              ({snap.scope} · {tr(lang, "файлов", "files")}: {snap.files_count})
                             </span>
                           </div>
                           <span className="card-path">
-                            {formatRelativeTime(snap.created_at)}
+                            {formatRelativeTimeLang(snap.created_at, lang)}
                           </span>
                         </div>
                         <div className="card-actions" style={{ marginTop: 4 }}>
@@ -4500,7 +4677,7 @@ export default function App() {
                             onClick={() => void handleRestoreSnapshot(snap.id)}
                             disabled={busy}
                           >
-                            Откатить конфиги
+                            {tr(lang, "Откатить конфиги", "Restore Configs")}
                           </button>
                           <button
                             type="button"
@@ -4508,7 +4685,7 @@ export default function App() {
                             onClick={() => void handleDeleteSnapshot(snap.id)}
                             disabled={busy}
                           >
-                            Удалить
+                            {tr(lang, "Удалить", "Delete")}
                           </button>
                         </div>
                       </div>
@@ -4536,14 +4713,14 @@ export default function App() {
             <div className="modal-head">
               <h2>
                 {editingOriginalName
-                  ? `Редактирование профиля "${editingOriginalName}"`
-                  : "Добавить профиль"}
+                  ? `${tr(lang, "Редактирование профиля", "Edit profile")} "${editingOriginalName}"`
+                  : tr(lang, "Добавить профиль", "Add Profile")}
               </h2>
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={() => setShowProfileModal(false)}
-                title="Закрыть"
+                title={tr(lang, "Закрыть", "Close")}
               >
                 ×
               </button>
@@ -4551,7 +4728,7 @@ export default function App() {
             <div className="form-row">
               <input
                 type="text"
-                placeholder="Имя (например, client-1)"
+                placeholder={tr(lang, "Имя (например, client-1)", "Name (e.g. client-1)")}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 required
@@ -4559,14 +4736,14 @@ export default function App() {
               <select
                 value={newEngine}
                 onChange={(e) => setNewEngine(e.target.value as EngineKind)}
-                title="Исполнитель / AI-движок"
+                title={tr(lang, "Исполнитель / AI-движок", "Execution AI Engine")}
               >
                 <option value="antigravity">Antigravity (AG)</option>
                 <option value="opencode">OpenCode (OC)</option>
                 <option value="claude_code">Claude Code (CC)</option>
                 <option value="cursor">Cursor (CR)</option>
                 <option value="codex">Codex (CX)</option>
-                <option value="custom_cli">Свой CLI</option>
+                <option value="custom_cli">{tr(lang, "Свой CLI", "Custom CLI")}</option>
               </select>
               {newEngine === "antigravity" && (
                 <select
@@ -4581,7 +4758,7 @@ export default function App() {
                 type="color"
                 value={newColor}
                 onChange={(e) => setNewColor(e.target.value)}
-                title="Цвет заголовка окна"
+                title={tr(lang, "Цвет заголовка окна", "Window titlebar color")}
               />
             </div>
             {newEngine !== "antigravity" ? (
@@ -4591,16 +4768,18 @@ export default function App() {
                     type="text"
                     value={newCustomCommand}
                     onChange={(e) => setNewCustomCommand(e.target.value)}
-                    placeholder={`Команда запуска (опц., по умолчанию для ${engineLabel(newEngine)})`}
+                    placeholder={`${tr(lang, "Команда запуска (опц., по умолчанию для", "Launch command (opt., default for")} ${engineLabel(newEngine)})`}
                   />
                 </div>
                 <div className="form-row" style={{ marginTop: 8 }}>
                   <textarea
                     value={newExtraEnv}
                     onChange={(e) => setNewExtraEnv(e.target.value)}
-                    placeholder={
-                      "Переменные окружения / API-ключи (по одной на строку, напр.:\nOPENROUTER_API_KEY=sk-...\nANTHROPIC_API_KEY=sk-...)"
-                    }
+                    placeholder={tr(
+                      lang,
+                      "Переменные окружения / API-ключи (по одной на строку, напр.:\nOPENROUTER_API_KEY=sk-...\nANTHROPIC_API_KEY=sk-...)",
+                      "Environment variables / API keys (one per line, e.g.:\nOPENROUTER_API_KEY=sk-...\nANTHROPIC_API_KEY=sk-...)"
+                    )}
                     rows={3}
                     style={{
                       width: "100%",
@@ -4621,7 +4800,7 @@ export default function App() {
                   type="text"
                   value={newChromeProfile}
                   onChange={(e) => setNewChromeProfile(e.target.value)}
-                  placeholder="Профиль Chrome (опц.)"
+                  placeholder={tr(lang, "Профиль Chrome (опц.)", "Chrome profile (opt.)")}
                 />
               </div>
             )}
@@ -4635,7 +4814,7 @@ export default function App() {
                 }
               >
                 <option value="">
-                  Антидетект: По умолчанию ({providerMeta(provider).label})
+                  {tr(lang, "Антидетект: По умолчанию", "Antidetect: Default")} ({providerMeta(provider).label})
                 </option>
                 {ANTIDETECT_PROVIDERS.map((item) => (
                   <option key={item.id} value={item.id}>
@@ -4647,7 +4826,7 @@ export default function App() {
                 type="text"
                 value={newMostLoginId}
                 onChange={(e) => setNewMostLoginId(e.target.value)}
-                placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (опц.)`}
+                placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (${tr(lang, "опц.", "opt.")})`}
               />
               {mlProfiles.length > 0 && (
                 <select
@@ -4655,7 +4834,7 @@ export default function App() {
                   onChange={(e) => setNewMostLoginId(e.target.value)}
                 >
                   <option value="">
-                    -- Выбрать из {providerMeta(provider).label} --
+                    -- {tr(lang, "Выбрать из", "Select from")} {providerMeta(provider).label} --
                   </option>
                   {mlProfiles.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -4670,10 +4849,10 @@ export default function App() {
                 type="text"
                 value={newBrowserPath}
                 onChange={(e) => setNewBrowserPath(e.target.value)}
-                placeholder="Браузер по умолчанию (опц.): путь к .exe"
+                placeholder={tr(lang, "Браузер по умолчанию (опц.): путь к .exe", "Custom browser (opt.): path to .exe")}
               />
               <button type="button" onClick={handlePickBrowser}>
-                Выбрать .exe
+                {tr(lang, "Выбрать .exe", "Browse .exe")}
               </button>
             </div>
             <div className="form-row" style={{ marginTop: 8 }}>
@@ -4682,14 +4861,14 @@ export default function App() {
                 className={newProxyMode === "pool" ? "btn-primary" : ""}
                 onClick={() => setNewProxyMode("pool")}
               >
-                Выбрать из пула ({proxyPool.length})
+                {tr(lang, "Выбрать из пула", "Pick from pool")} ({proxyPool.length})
               </button>
               <button
                 type="button"
                 className={newProxyMode === "manual" ? "btn-primary" : ""}
                 onClick={() => setNewProxyMode("manual")}
               >
-                Ввести вручную
+                {tr(lang, "Ввести вручную", "Manual entry")}
               </button>
             </div>
             {newProxyMode === "pool" ? (
@@ -4698,7 +4877,7 @@ export default function App() {
                   value={newProxyId}
                   onChange={(e) => setNewProxyId(e.target.value)}
                 >
-                  <option value="">-- Без прокси из пула --</option>
+                  <option value="">{tr(lang, "-- Без прокси из пула --", "-- No pool proxy --")}</option>
                   {proxyPool.map((px) => (
                     <option key={px.id} value={px.id}>
                       {px.name} ({px.masked})
@@ -4715,7 +4894,9 @@ export default function App() {
                   }}
                   disabled={!newProxyId || testingKey !== null}
                 >
-                  {testingKey === "form" ? "Проверка..." : "Тест прокси"}
+                  {testingKey === "form"
+                    ? tr(lang, "Проверка...", "Testing...")
+                    : tr(lang, "Тест прокси", "Test Proxy")}
                 </button>
               </div>
             ) : (
@@ -4724,16 +4905,22 @@ export default function App() {
                   type="text"
                   value={newProxy}
                   onChange={(e) => setNewProxy(e.target.value)}
-                  placeholder="http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
+                  placeholder={tr(
+                    lang,
+                    "http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass",
+                    "http://user:pass@ip:port, socks5://user:pass@ip:port, or ip:port:user:pass"
+                  )}
                 />
                 <button
                   type="button"
                   onClick={() =>
-                    handleTestProxy(newProxy, "form", newName.trim() || "форма")
+                    handleTestProxy(newProxy, "form", newName.trim() || "form")
                   }
                   disabled={!newProxy.trim() || testingKey !== null}
                 >
-                  {testingKey === "form" ? "Проверка..." : "Тест прокси"}
+                  {testingKey === "form"
+                    ? tr(lang, "Проверка...", "Testing...")
+                    : tr(lang, "Тест прокси", "Test Proxy")}
                 </button>
               </div>
             )}
@@ -4742,7 +4929,11 @@ export default function App() {
                 type="text"
                 value={newTags}
                 onChange={(e) => setNewTags(e.target.value)}
-                placeholder="Теги через запятую (напр.: YouTube, Работа)"
+                placeholder={tr(
+                  lang,
+                  "Теги через запятую (напр.: YouTube, Работа)",
+                  "Comma-separated tags (e.g. YouTube, Work)"
+                )}
               />
             </div>
             <div className="form-row" style={{ marginTop: 8 }}>
@@ -4750,13 +4941,15 @@ export default function App() {
                 type="text"
                 value={newProject}
                 onChange={(e) => setNewProject(e.target.value)}
-                placeholder="Путь к папке проекта"
+                placeholder={tr(lang, "Путь к папке проекта", "Project folder path")}
               />
               <button type="button" onClick={handlePickFolder}>
-                Выбрать папку
+                {tr(lang, "Выбрать папку", "Browse")}
               </button>
               <button type="submit" className="btn-primary" disabled={busy}>
-                {editingOriginalName ? "Обновить" : "Сохранить"}
+                {editingOriginalName
+                  ? tr(lang, "Обновить", "Update")
+                  : tr(lang, "Сохранить", "Save")}
               </button>
               <button
                 type="button"
@@ -4767,7 +4960,7 @@ export default function App() {
                 }}
                 disabled={busy}
               >
-                Отмена
+                {tr(lang, "Отмена", "Cancel")}
               </button>
             </div>
           </form>
@@ -4789,7 +4982,11 @@ export default function App() {
               autoFocus
               value={cmdQuery}
               onChange={(e) => setCmdQuery(e.target.value)}
-              placeholder="Введите имя профиля, проекта, прокси или раздела (Esc — закрыть)..."
+              placeholder={tr(
+                lang,
+                "Введите имя профиля, проекта, памяти или раздела (Esc — закрыть)...",
+                "Type profile, project, memory, or section name (Esc to close)..."
+              )}
               style={{ width: "100%" }}
             />
             <div className="cmd-list">
@@ -4823,19 +5020,21 @@ export default function App() {
                       <span className="cmd-item-sub">{p.default_project}</span>
                     </span>
                     <span className={p.pid !== null ? "pill running" : "pill stopped"}>
-                      {p.pid !== null ? "Фокус" : "Запустить"}
+                      {p.pid !== null
+                        ? tr(lang, "Фокус", "Focus")
+                        : tr(lang, "Запустить", "Launch")}
                     </span>
                   </button>
                 ))}
               {(
                 [
-                  ["workspaces", "Перейти: Проекты (Workspaces)"],
-                  ["engines", "Перейти: Исполнители"],
-                  ["proxies", "Перейти: Пул прокси"],
-                  ["team", "Перейти: Команда (задачи и Git Worktree)"],
-                  ["memory", "Перейти: Память и поиск"],
-                  ["store", "Перейти: AntiPod Store (скиллы и MCP)"],
-                  ["settings", "Перейти: Настройки и снимки"],
+                  ["workspaces", tr(lang, "Перейти: Проекты (Workspaces)", "Go to: Workspaces")],
+                  ["engines", tr(lang, "Перейти: Исполнители", "Go to: Engines")],
+                  ["proxies", tr(lang, "Перейти: Пул прокси", "Go to: Proxy Pool")],
+                  ["team", tr(lang, "Перейти: Команда (задачи и Git Worktree)", "Go to: Team 2.0 (Tasks & Worktrees)")],
+                  ["memory", tr(lang, "Перейти: Память и поиск", "Go to: Memory & Relay")],
+                  ["store", tr(lang, "Перейти: AntiPod Store (скиллы и MCP)", "Go to: AntiPod Store (Skills & MCP)")],
+                  ["settings", tr(lang, "Перейти: Настройки и снимки", "Go to: Settings & Snapshots")],
                 ] as [V3Section, string][]
               )
                 .filter(([, label]) =>
@@ -4854,7 +5053,7 @@ export default function App() {
                     }}
                   >
                     <span>{label}</span>
-                    <span className="cmd-item-sub">Раздел</span>
+                    <span className="cmd-item-sub">{tr(lang, "Раздел", "Section")}</span>
                   </button>
                 ))}
               {cmdQuery.trim() &&
@@ -4883,7 +5082,7 @@ export default function App() {
                         <strong>{ws.name}</strong> ·{" "}
                         <span className="cmd-item-sub">{ws.path}</span>
                       </span>
-                      <span className="cmd-item-sub">Проект</span>
+                      <span className="cmd-item-sub">{tr(lang, "Проект", "Workspace")}</span>
                     </button>
                   ))}
               {cmdQuery.trim() &&
@@ -4918,7 +5117,7 @@ export default function App() {
                           {mc.content.slice(0, 60)}
                         </span>
                       </span>
-                      <span className="cmd-item-sub">Память</span>
+                      <span className="cmd-item-sub">{tr(lang, "Память", "Memory")}</span>
                     </button>
                   ))}
               {cmdQuery.trim() &&
@@ -4949,41 +5148,46 @@ export default function App() {
                         </strong>{" "}
                         · <span className="cmd-item-sub">{tk.status}</span>
                       </span>
-                      <span className="cmd-item-sub">Команда</span>
+                      <span className="cmd-item-sub">{tr(lang, "Команда", "Team")}</span>
                     </button>
                   ))}
               {cmdQuery.trim() &&
                 storeItems
-                  .filter(
-                    (it) =>
-                      it.name
+                  .filter((it) => {
+                    const loc = localizeStoreItem(it, lang);
+                    return (
+                      loc.name
                         .toLowerCase()
                         .includes(cmdQuery.trim().toLowerCase()) ||
-                      it.summary
+                      loc.summary
                         .toLowerCase()
                         .includes(cmdQuery.trim().toLowerCase())
-                  )
+                    );
+                  })
                   .slice(0, 6)
-                  .map((it) => (
-                    <button
-                      key={`cmd-st-${it.id}`}
-                      type="button"
-                      className="cmd-item"
-                      onClick={() => {
-                        setShowCmdPalette(false);
-                        handleSelectSection("store");
-                        handleOpenStoreItem(it);
-                      }}
-                    >
-                      <span>
-                        <strong>{it.name}</strong> ·{" "}
-                        <span className="cmd-item-sub">{it.summary}</span>
-                      </span>
-                      <span className="cmd-item-sub">
-                        Store ({it.kind.toUpperCase()})
-                      </span>
-                    </button>
-                  ))}
+                  .map((it) => {
+                    const loc = localizeStoreItem(it, lang);
+                    return (
+                      <button
+                        key={`cmd-st-${it.id}`}
+                        type="button"
+                        className="cmd-item"
+                        onClick={() => {
+                          setShowCmdPalette(false);
+                          handleSelectSection("store");
+                          handleOpenStoreItem(it);
+                        }}
+                      >
+                        <span>
+                          <strong>{loc.name}</strong> ·{" "}
+                          <span className="cmd-item-sub">{loc.summary}</span>
+                        </span>
+                        <span className="cmd-item-sub">
+                          Store ({it.kind.toUpperCase()})
+                        </span>
+                      </button>
+                    );
+                  })}
             </div>
           </div>
         </div>
@@ -5000,37 +5204,41 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-head">
-              <h2>Эстафета и смена аккаунта ({handoffData.profile_name})</h2>
+              <h2>
+                {tr(lang, "Эстафета и смена аккаунта", "Relay & Account Switch")} ({handoffData.profile_name})
+              </h2>
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={() => setHandoffData(null)}
-                title="Закрыть"
+                title={tr(lang, "Закрыть", "Close")}
               >
                 ×
               </button>
             </div>
             <p className="modal-desc">
-              Сообщений: {handoffData.transcript_messages} · артефактов:{" "}
-              {handoffData.source_files} · карточек памяти:{" "}
-              {handoffData.memory_cards_used}.
+              {tr(lang, "Сообщений", "Messages")}: {handoffData.transcript_messages} ·{" "}
+              {tr(lang, "артефактов", "artifacts")}: {handoffData.source_files} ·{" "}
+              {tr(lang, "карточек памяти", "memory cards")}: {handoffData.memory_cards_used}.
             </p>
             <div className="card-actions" style={{ marginBottom: 8 }}>
               <button
                 type="button"
                 className={handoffFormat === "native" ? "btn-primary" : ""}
                 onClick={() => void handleSwitchHandoffFormat("native")}
-                title="Подробный конспект для Antigravity"
               >
-                Для Antigravity
+                {tr(lang, "Для Antigravity", "Antigravity Native")}
               </button>
               <button
                 type="button"
                 className={handoffFormat === "neutral" ? "btn-primary" : ""}
                 onClick={() => void handleSwitchHandoffFormat("neutral")}
-                title="Нейтральный Markdown-слепок (Цель / Файлы / Сделано / Следующий шаг) для OpenCode, Claude Code, Cursor и Codex"
               >
-                Нейтральный (OpenCode / Claude / Cursor / Codex)
+                {tr(
+                  lang,
+                  "Нейтральный (OpenCode / Claude / Cursor / Codex)",
+                  "Neutral Markdown (OpenCode / Claude / Cursor / Codex)"
+                )}
               </button>
             </div>
             {handoffConversations.length > 0 && (
@@ -5046,7 +5254,7 @@ export default function App() {
                     <option key={c.conversation_id} value={c.conversation_id}>
                       {c.title}
                       {c.artifact_count > 0 ? ` (${c.artifact_count} md)` : ""}
-                      {c.has_transcript ? " [диалог]" : ""}
+                      {c.has_transcript ? (lang === "en" ? " [dialog]" : " [диалог]") : ""}
                     </option>
                   ))}
                 </select>
@@ -5064,13 +5272,17 @@ export default function App() {
                 value={handoffTargetProfile}
                 onChange={(e) => setHandoffTargetProfile(e.target.value)}
               >
-                <option value="">-- Просто скопировать в буфер --</option>
+                <option value="">
+                  {tr(lang, "-- Просто скопировать в буфер --", "-- Copy to clipboard only --")}
+                </option>
                 {profiles
                   .filter((p) => p.name !== handoffData.profile_name)
                   .map((p) => (
                     <option key={p.name} value={p.name}>
-                      Продолжить на: {p.name} [{engineBadge(p.engine ?? "antigravity")}] (
-                      {p.pid !== null ? "запущен" : "запустить"})
+                      {tr(lang, "Продолжить на", "Continue on")}: {p.name} [{engineBadge(p.engine ?? "antigravity")}] (
+                      {p.pid !== null
+                        ? tr(lang, "запущен", "running")
+                        : tr(lang, "запустить", "launch")})
                     </option>
                   ))}
               </select>
@@ -5080,7 +5292,9 @@ export default function App() {
                   onClick={handleCompressHandoffWithGemini}
                   disabled={handoffCompressing}
                 >
-                  {handoffCompressing ? "Сжатие..." : "Сжать через Gemini"}
+                  {handoffCompressing
+                    ? tr(lang, "Сжатие...", "Compressing...")
+                    : tr(lang, "Сжать через Gemini", "Compress via Gemini")}
                 </button>
               )}
             </div>
@@ -5092,7 +5306,7 @@ export default function App() {
                     checked={handoffCopyBranch}
                     onChange={(e) => setHandoffCopyBranch(e.target.checked)}
                   />
-                  <span>Перенести файлы ветки</span>
+                  <span>{tr(lang, "Перенести файлы ветки", "Copy branch files")}</span>
                 </label>
                 <label className="toggle">
                   <input
@@ -5100,18 +5314,15 @@ export default function App() {
                     checked={handoffCloseSource}
                     onChange={(e) => setHandoffCloseSource(e.target.checked)}
                   />
-                  <span>Закрыть старый профиль</span>
+                  <span>{tr(lang, "Закрыть старый профиль", "Stop old profile")}</span>
                 </label>
-                <label
-                  className="toggle"
-                  title="НЕ подключается автоматически — только если отметить вручную для git push"
-                >
+                <label className="toggle">
                   <input
                     type="checkbox"
                     checked={handoffLinkSsh}
                     onChange={(e) => setHandoffLinkSsh(e.target.checked)}
                   />
-                  <span>Подключить SSH-ключ</span>
+                  <span>{tr(lang, "Подключить SSH-ключ", "Connect SSH key")}</span>
                 </label>
               </div>
             )}
@@ -5122,15 +5333,14 @@ export default function App() {
                 disabled={
                   !handoffTargetProfile || !handoffData.conversation_id
                 }
-                title="Скопировать только файлы ветки (brain + название) без переключения"
               >
-                Перенести ветку
+                {tr(lang, "Перенести ветку", "Transfer Branch")}
               </button>
               <button
                 type="button"
                 onClick={handleCopyHandoffAndSwitch}
               >
-                Копировать и перейти
+                {tr(lang, "Копировать и перейти", "Copy & Switch")}
               </button>
               {handoffTargetProfile && (
                 <button
@@ -5138,9 +5348,8 @@ export default function App() {
                   className="btn-primary"
                   onClick={handleQuickSwitchAccount}
                   disabled={busy}
-                  title="В 1 клик: скопировать конспект + перенести ветку + переключиться на новый профиль"
                 >
-                  Сменить аккаунт (1 клик)
+                  {tr(lang, "Сменить аккаунт (1 клик)", "Quick Switch (1-Click)")}
                 </button>
               )}
             </div>
@@ -5159,28 +5368,28 @@ export default function App() {
             onSubmit={handleSystemImport}
           >
             <div className="modal-head">
-              <h2>Импорт системного аккаунта</h2>
+              <h2>{tr(lang, "Импорт системного аккаунта", "Import System Account")}</h2>
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={() => setShowSystemImport(false)}
-                title="Закрыть"
               >
                 ×
               </button>
             </div>
             <p className="modal-desc">
-              Скопирует сессию, настройки, историю диалогов и расширения из
-              обычного Antigravity (<code>%APPDATA%\Antigravity</code> и{" "}
-              <code>~/.gemini</code>) в профиль AntiPod без тяжёлого кэша.
-              Перед импортом закройте обычный Antigravity.
+              {tr(
+                lang,
+                "Скопирует сессию, настройки, историю диалогов и расширения из обычного Antigravity (%APPDATA%\\Antigravity и ~/.gemini) в профиль AntiPod без тяжёлого кэша. Перед импортом закройте обычный Antigravity.",
+                "Copies session, settings, chat history, and extensions from system Antigravity (%APPDATA%\\Antigravity and ~/.gemini) into an isolated AntiPod profile without heavy caches."
+              )}
             </p>
             <div className="form-row" style={{ marginBottom: 14 }}>
               <input
                 type="text"
                 value={sysImportName}
                 onChange={(e) => setSysImportName(e.target.value)}
-                placeholder="Имя профиля (например, main)"
+                placeholder={tr(lang, "Имя профиля (например, main)", "Profile name (e.g. main)")}
                 required
               />
               <select
@@ -5197,10 +5406,12 @@ export default function App() {
                 onClick={() => setShowSystemImport(false)}
                 disabled={busy}
               >
-                Отмена
+                {tr(lang, "Отмена", "Cancel")}
               </button>
               <button type="submit" className="btn-primary" disabled={busy}>
-                {busy ? "Копирование..." : "Импортировать"}
+                {busy
+                  ? tr(lang, "Копирование...", "Copying...")
+                  : tr(lang, "Импортировать", "Import")}
               </button>
             </div>
           </form>
@@ -5208,149 +5419,167 @@ export default function App() {
       )}
 
       {/* ANTIPOD STORE SLIDE-OVER DRAWER */}
-      {activeStoreItem && (
-        <div
-          className="v3-drawer-backdrop"
-          onClick={() => setActiveStoreItem(null)}
-        >
-          <aside className="v3-drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="v3-drawer-head">
-              <div>
-                <div className="card-title">
-                  <span className="engine-badge">
-                    {activeStoreItem.kind === "skill" ? "SKILL" : "MCP"}
-                  </span>
-                  <h3>{activeStoreItem.name}</h3>
-                </div>
-                <div className="v3-section-sub">
-                  v{activeStoreItem.version} · ~{activeStoreItem.token_estimate}{" "}
-                  токенов ·{" "}
-                  {activeStoreItem.source === "user"
-                    ? "Пользовательский"
-                    : "Встроенный каталог"}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setActiveStoreItem(null)}
-                title="Закрыть панель"
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="store-perms">
-              {activeStoreItem.permissions.map((perm) => (
-                <span
-                  key={perm}
-                  className={`perm-chip ${
-                    perm === "Терминал" || perm === "API-ключ" ? "warn" : ""
-                  }`}
-                >
-                  Права: {perm}
-                </span>
-              ))}
-              {activeStoreItem.cached && (
-                <span className="perm-chip">Локальный кэш ✓</span>
-              )}
-            </div>
-
-            <p className="modal-desc" style={{ marginBottom: 0 }}>
-              {activeStoreItem.description}
-            </p>
-
-            {activeStoreItem.installed_in.length > 0 && (
-              <div className="v3-drawer-section">
-                <label>Сейчас установлено в профилях:</label>
-                <div className="store-perms">
-                  {activeStoreItem.installed_in.map((pn) => (
-                    <span key={pn} className="pill running">
-                      {pn}
+      {activeStoreItem && (() => {
+        const loc = localizeStoreItem(activeStoreItem, lang);
+        return (
+          <div
+            className="v3-drawer-backdrop"
+            onClick={() => setActiveStoreItem(null)}
+          >
+            <aside className="v3-drawer" onClick={(e) => e.stopPropagation()}>
+              <div className="v3-drawer-head">
+                <div>
+                  <div className="card-title">
+                    <span className="engine-badge">
+                      {activeStoreItem.kind === "skill" ? "SKILL" : "MCP"}
                     </span>
-                  ))}
+                    <h3>{loc.name}</h3>
+                  </div>
+                  <div className="v3-section-sub">
+                    v{activeStoreItem.version} · ~{activeStoreItem.token_estimate}{" "}
+                    {tr(lang, "токенов", "tokens")} ·{" "}
+                    {activeStoreItem.source === "user"
+                      ? tr(lang, "Пользовательский", "User Custom")
+                      : tr(lang, "Встроенный каталог", "Built-in Catalog")}
+                  </div>
                 </div>
-              </div>
-            )}
-
-            <div className="v3-drawer-section">
-              <label>
-                {activeStoreItem.kind === "skill"
-                  ? "Предпросмотр SKILL.md"
-                  : "Команда запуска MCP"}
-              </label>
-              <pre className="v3-drawer-pre">
-                {activeStoreItem.kind === "skill"
-                  ? activeStoreItem.skill_markdown ?? ""
-                  : `${activeStoreItem.mcp_command ?? ""} ${(activeStoreItem.mcp_args ?? []).join(" ")}`}
-              </pre>
-            </div>
-
-            {activeStoreItem.env_keys.length > 0 && (
-              <div className="v3-drawer-section">
-                <label>Переменные окружения / API-ключи (необязательно):</label>
-                {activeStoreItem.env_keys.map((ek) => (
-                  <input
-                    key={ek}
-                    type="password"
-                    value={storeEnvInputs[ek] ?? ""}
-                    onChange={(e) =>
-                      setStoreEnvInputs((prev) => ({
-                        ...prev,
-                        [ek]: e.target.value,
-                      }))
-                    }
-                    placeholder={ek}
-                  />
-                ))}
-              </div>
-            )}
-
-            <div className="v3-drawer-section">
-              <label>Куда установить / откуда удалить:</label>
-              <select
-                value={storeTarget}
-                onChange={(e) => setStoreTarget(e.target.value)}
-              >
-                <option value="global">
-                  Глобально (во все {profiles.length} профил.)
-                </option>
-                {allTags.map((tag) => (
-                  <option key={`tag:${tag}`} value={`tag:${tag}`}>
-                    По тегу: #{tag}
-                  </option>
-                ))}
-                {profiles.map((p) => (
-                  <option key={`profile:${p.name}`} value={`profile:${p.name}`}>
-                    Профиль: {p.name} ({engineLabel(p.engine ?? "antigravity")})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="modal-actions" style={{ marginTop: "auto" }}>
-              {activeStoreItem.installed_in.length > 0 && (
                 <button
                   type="button"
-                  className="btn-danger"
-                  onClick={() => void handleUninstallStoreItem()}
+                  className="btn-ghost"
+                  onClick={() => setActiveStoreItem(null)}
+                >
+                  ×
+                </button>
+              </div>
+
+              <div className="store-perms">
+                {activeStoreItem.permissions.map((perm) => (
+                  <span
+                    key={perm}
+                    className={`perm-chip ${
+                      perm === "Терминал" || perm === "API-ключ" ? "warn" : ""
+                    }`}
+                  >
+                    {tr(lang, "Права", "Perm")}: {permLabel(lang, perm)}
+                  </span>
+                ))}
+                {activeStoreItem.cached && (
+                  <span className="perm-chip">
+                    {tr(lang, "Локальный кэш ✓", "Local Cache ✓")}
+                  </span>
+                )}
+              </div>
+
+              <p className="modal-desc" style={{ marginBottom: 0 }}>
+                {loc.description}
+              </p>
+
+              {activeStoreItem.installed_in.length > 0 && (
+                <div className="v3-drawer-section">
+                  <label>{tr(lang, "Сейчас установлено в профилях:", "Installed in profiles:")}</label>
+                  <div className="store-perms">
+                    {activeStoreItem.installed_in.map((pn) => (
+                      <span key={pn} className="pill running">
+                        {pn}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="v3-drawer-section">
+                <label>
+                  {activeStoreItem.kind === "skill"
+                    ? tr(lang, "Предпросмотр SKILL.md", "SKILL.md Preview")
+                    : tr(lang, "Команда запуска MCP", "MCP Launch Command")}
+                </label>
+                <pre className="v3-drawer-pre">
+                  {activeStoreItem.kind === "skill"
+                    ? activeStoreItem.skill_markdown ?? ""
+                    : `${activeStoreItem.mcp_command ?? ""} ${(activeStoreItem.mcp_args ?? []).join(" ")}`}
+                </pre>
+              </div>
+
+              {activeStoreItem.env_keys.length > 0 && (
+                <div className="v3-drawer-section">
+                  <label>
+                    {tr(
+                      lang,
+                      "Переменные окружения / API-ключи (необязательно):",
+                      "Environment variables / API keys (optional):"
+                    )}
+                  </label>
+                  {activeStoreItem.env_keys.map((ek) => (
+                    <input
+                      key={ek}
+                      type="password"
+                      value={storeEnvInputs[ek] ?? ""}
+                      onChange={(e) =>
+                        setStoreEnvInputs((prev) => ({
+                          ...prev,
+                          [ek]: e.target.value,
+                        }))
+                      }
+                      placeholder={ek}
+                    />
+                  ))}
+                </div>
+              )}
+
+              <div className="v3-drawer-section">
+                <label>
+                  {tr(lang, "Куда установить / откуда удалить:", "Target scope (install / remove):")}
+                </label>
+                <select
+                  value={storeTarget}
+                  onChange={(e) => setStoreTarget(e.target.value)}
+                >
+                  <option value="global">
+                    {tr(
+                      lang,
+                      `Глобально (во все ${profiles.length} профил.)`,
+                      `Global (all ${profiles.length} profiles)`
+                    )}
+                  </option>
+                  {allTags.map((tag) => (
+                    <option key={`tag:${tag}`} value={`tag:${tag}`}>
+                      {tr(lang, "По тегу", "By tag")}: #{tag}
+                    </option>
+                  ))}
+                  {profiles.map((p) => (
+                    <option key={`profile:${p.name}`} value={`profile:${p.name}`}>
+                      {tr(lang, "Профиль", "Profile")}: {p.name} ({engineLabel(p.engine ?? "antigravity")})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="modal-actions" style={{ marginTop: "auto" }}>
+                {activeStoreItem.installed_in.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    onClick={() => void handleUninstallStoreItem()}
+                    disabled={busy}
+                  >
+                    {tr(lang, "Удалить из выбранного", "Uninstall from target")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void handleInstallStoreItem()}
                   disabled={busy}
                 >
-                  Удалить из выбранного
+                  {busy
+                    ? tr(lang, "Применение...", "Applying...")
+                    : tr(lang, "Установить в 1 клик", "Install in 1-Click")}
                 </button>
-              )}
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => void handleInstallStoreItem()}
-                disabled={busy}
-              >
-                {busy ? "Применение..." : "Установить в 1 клик"}
-              </button>
-            </div>
-          </aside>
-        </div>
-      )}
+              </div>
+            </aside>
+          </div>
+        );
+      })()}
 
       {/* SAVE CUSTOM SKILL MODAL */}
       {showNewSkillModal && (
@@ -5365,7 +5594,7 @@ export default function App() {
             onSubmit={handleCreateCustomSkill}
           >
             <div className="modal-head">
-              <h2>Сохранить как скилл (SKILL.md)</h2>
+              <h2>{tr(lang, "Сохранить как скилл (SKILL.md)", "Save as Skill (SKILL.md)")}</h2>
               <button
                 type="button"
                 className="btn-ghost"
@@ -5375,8 +5604,11 @@ export default function App() {
               </button>
             </div>
             <p className="modal-desc">
-              Сохраните удачный промпт или регламент в AntiPod Store, чтобы
-              устанавливать его в 1 клик в любые профили, проекты и движки.
+              {tr(
+                lang,
+                "Сохраните удачный промпт или регламент в AntiPod Store, чтобы устанавливать его в 1 клик в любые профили, проекты и движки.",
+                "Save a reusable prompt or workflow into AntiPod Store to install it across profiles, workspaces, and engines in 1 click."
+              )}
             </p>
             <div className="form-grid" style={{ gap: 10 }}>
               <input
@@ -5384,13 +5616,17 @@ export default function App() {
                 required
                 value={newSkillName}
                 onChange={(e) => setNewSkillName(e.target.value)}
-                placeholder="Название скилла (например: Strict TypeScript Audit)"
+                placeholder={tr(
+                  lang,
+                  "Название скилла (например: Strict TypeScript Audit)",
+                  "Skill name (e.g. Strict TypeScript Audit)"
+                )}
               />
               <input
                 type="text"
                 value={newSkillSummary}
                 onChange={(e) => setNewSkillSummary(e.target.value)}
-                placeholder="Краткое описание (1 строка)"
+                placeholder={tr(lang, "Краткое описание (1 строка)", "Short 1-line summary")}
               />
               <div className="store-perms">
                 {["Файлы", "Сеть", "Терминал", "API-ключ"].map((perm) => {
@@ -5416,7 +5652,7 @@ export default function App() {
                           }
                         }}
                       />
-                      <span>{perm}</span>
+                      <span>{permLabel(lang, perm)}</span>
                     </label>
                   );
                 })}
@@ -5435,10 +5671,12 @@ export default function App() {
                 onClick={() => setShowNewSkillModal(false)}
                 disabled={busy}
               >
-                Отмена
+                {tr(lang, "Отмена", "Cancel")}
               </button>
               <button type="submit" className="btn-primary" disabled={busy}>
-                {busy ? "Сохранение..." : "Сохранить в Store"}
+                {busy
+                  ? tr(lang, "Сохранение...", "Saving...")
+                  : tr(lang, "Сохранить в Store", "Save to Store")}
               </button>
             </div>
           </form>
@@ -5449,40 +5687,42 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setShowAbout(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h2>О программе AntiPod</h2>
+              <h2>{tr(lang, "О программе AntiPod", "About AntiPod")}</h2>
               <button
                 type="button"
                 className="btn-ghost"
                 onClick={() => setShowAbout(false)}
-                title="Закрыть"
               >
                 ×
               </button>
             </div>
             <p className="modal-desc">
-              Нативный лаунчер и менеджер изолированных профилей Google
-              Antigravity для Windows.
+              {tr(
+                lang,
+                "Нативный лаунчер и менеджер изолированных профилей Google Antigravity и ИИ-агентов для Windows.",
+                "Native launcher and isolated workspace manager for Google Antigravity and multi-agent AI tools on Windows."
+              )}
             </p>
             <div className="modal-info">
               <div>
-                <strong>Версия:</strong> v{appVersion}
+                <strong>{tr(lang, "Версия", "Version")}:</strong> v{appVersion}
               </div>
               <div>
-                <strong>Стек:</strong> Rust + Tauri v2 (Windows x64)
+                <strong>{tr(lang, "Стек", "Stack")}:</strong> Rust + Tauri v2 (Windows x64)
               </div>
               <div>
-                <strong>Лицензия:</strong> Apache-2.0 (Open Source)
+                <strong>{tr(lang, "Лицензия", "License")}:</strong> Apache-2.0 (Open Source)
               </div>
               <div>
-                <strong>Репозиторий:</strong>{" "}
+                <strong>{tr(lang, "Репозиторий", "Repository")}:</strong>{" "}
                 <code>github.com/pirotehnikng-cloud/antipod</code>
               </div>
               {updateInfo && (
                 <div>
-                  <strong>Обновления:</strong>{" "}
+                  <strong>{tr(lang, "Обновления", "Updates")}:</strong>{" "}
                   {updateInfo.hasUpdate
-                    ? `Доступна новая версия v${updateInfo.latest}`
-                    : `Актуальная версия (v${updateInfo.latest})`}
+                    ? `${tr(lang, "Доступна новая версия", "New version available")}: v${updateInfo.latest}`
+                    : `${tr(lang, "Актуальная версия", "Up to date")} (v${updateInfo.latest})`}
                 </div>
               )}
             </div>
@@ -5493,11 +5733,14 @@ export default function App() {
                   className="btn-primary"
                   onClick={handleSelfUpdateAntipod}
                   disabled={selfUpdating}
-                  title="Скачать новый AntiPod.exe, заменить текущий и перезапустить программу"
                 >
                   {selfUpdating
-                    ? "Обновление..."
-                    : `Обновить AntiPod до v${updateInfo.latest} (1 клик)`}
+                    ? tr(lang, "Обновление...", "Updating...")
+                    : tr(
+                        lang,
+                        `Обновить AntiPod до v${updateInfo.latest} (1 клик)`,
+                        `Update AntiPod to v${updateInfo.latest} (1-Click)`
+                      )}
                 </button>
               )}
               <button
@@ -5505,7 +5748,9 @@ export default function App() {
                 onClick={handleCheckUpdates}
                 disabled={checkingUpdate}
               >
-                {checkingUpdate ? "Проверка..." : "Проверить обновления"}
+                {checkingUpdate
+                  ? tr(lang, "Проверка...", "Checking...")
+                  : tr(lang, "Проверить обновления", "Check Updates")}
               </button>
               <button
                 type="button"
@@ -5514,10 +5759,10 @@ export default function App() {
                   void handleOpenReleases();
                 }}
               >
-                Открыть GitHub / Релизы
+                {tr(lang, "Открыть GitHub / Релизы", "Open GitHub Releases")}
               </button>
               <button type="button" onClick={() => setShowAbout(false)}>
-                Закрыть
+                {tr(lang, "Закрыть", "Close")}
               </button>
             </div>
           </div>

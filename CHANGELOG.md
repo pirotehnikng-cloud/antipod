@@ -5,6 +5,14 @@
 
 ---
 
+## [v3.5.0] — 2026-12-30
+
+### Добавлено (Двуязычный интерфейс `RU / EN` + автоопределение языка Windows)
+- **Переключатель языка в `Top Bar` (`i18n.ts` + `App.tsx` + `styles.css`):** добавлен компактный переключатель `RU | EN` в шапку программы; переведены все разделы (`Workspaces`, `Engines`, `Proxies`, `Team 2.0`, `Memory`, `Store`, `Activity`, `Settings`), модалки, палитра `Ctrl+K` и карточки встроенного Store.
+- **Автоопределение языка Windows и перевод системного трея (`config.rs` + `src-tauri/src/lib.rs`):** при первом запуске AntiPod читает локаль Windows (`HKCU\Control Panel\International\LocaleName` + `navigator.language`), сохраняет `ui_language` в `profiles.toml` и синхронизирует язык меню в системном трее.
+
+---
+
 ## [v3.4.0] — 2026-12-30
 
 ### Добавлено («Команда 2.0» — визуальный оркестратор мульти-агентной работы)

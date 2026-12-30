@@ -203,11 +203,21 @@ fn collect_live_metrics(
     live
 }
 
+#[derive(Serialize)]
+struct UiLanguageState {
+    saved: Option<String>,
+    detected: String,
+}
+
 fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
-    let profiles_submenu = Submenu::new(app, "Профили", true)?;
-    let profiles = antipod_core::load_config()
-        .map(|c| c.profiles)
-        .unwrap_or_default();
+    let cfg = antipod_core::load_config().unwrap_or_default();
+    let en = cfg
+        .ui_language
+        .as_deref()
+        .unwrap_or_else(|| antipod_core::detect_windows_ui_language())
+        != "ru";
+    let profiles_submenu = Submenu::new(app, if en { "Profiles" } else { "Профили" }, true)?;
+    let profiles = cfg.profiles;
 
     let live_map = app
         .try_state::<AppState>()
@@ -215,8 +225,13 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .unwrap_or_default();
 
     if profiles.is_empty() {
-        let empty =
-            MenuItem::with_id(app, "no_profiles", "Профили не настроены", false, None::<&str>)?;
+        let empty = MenuItem::with_id(
+            app,
+            "no_profiles",
+            if en { "No profiles configured" } else { "Профили не настроены" },
+            false,
+            None::<&str>,
+        )?;
         profiles_submenu.append(&empty)?;
     } else {
         for p in profiles {
@@ -225,14 +240,14 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 let focus_item = MenuItem::with_id(
                     app,
                     format!("{FOCUS_PREFIX}{}", p.name),
-                    "Переключиться к окну",
+                    if en { "Focus window" } else { "Переключиться к окну" },
                     true,
                     None::<&str>,
                 )?;
                 let stop_item = MenuItem::with_id(
                     app,
                     format!("{PROFILE_PREFIX}{}", p.name),
-                    "Остановить",
+                    if en { "Stop" } else { "Остановить" },
                     true,
                     None::<&str>,
                 )?;
@@ -243,7 +258,11 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 let item = MenuItem::with_id(
                     app,
                     format!("{PROFILE_PREFIX}{}", p.name),
-                    format!("○ {} — запустить", p.name),
+                    if en {
+                        format!("○ {} — launch", p.name)
+                    } else {
+                        format!("○ {} — запустить", p.name)
+                    },
                     true,
                     None::<&str>,
                 )?;
@@ -256,18 +275,40 @@ fn build_tray_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let autostart_item = CheckMenuItem::with_id(
         app,
         "autostart",
-        "Запускать с Windows",
+        if en { "Start with Windows" } else { "Запускать с Windows" },
         true,
         autostart_enabled,
         None::<&str>,
     )?;
 
-    let show_item = MenuItem::with_id(app, "show", "Открыть AntiPod", true, None::<&str>)?;
-    let releases_item =
-        MenuItem::with_id(app, "open_releases", "Релизы на GitHub", true, None::<&str>)?;
-    let stop_all_item =
-        MenuItem::with_id(app, "stop_all", "Остановить все профили", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(
+        app,
+        "show",
+        if en { "Open AntiPod" } else { "Открыть AntiPod" },
+        true,
+        None::<&str>,
+    )?;
+    let releases_item = MenuItem::with_id(
+        app,
+        "open_releases",
+        if en { "GitHub Releases" } else { "Релизы на GitHub" },
+        true,
+        None::<&str>,
+    )?;
+    let stop_all_item = MenuItem::with_id(
+        app,
+        "stop_all",
+        if en { "Stop all profiles" } else { "Остановить все профили" },
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(
+        app,
+        "quit",
+        if en { "Quit" } else { "Выход" },
+        true,
+        None::<&str>,
+    )?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
 
@@ -1677,6 +1718,24 @@ fn delete_config_snapshot(id: String, state: State<'_, AppState>) -> Result<(), 
 }
 
 #[tauri::command]
+fn get_ui_language() -> Result<UiLanguageState, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(UiLanguageState {
+        saved: cfg.ui_language,
+        detected: antipod_core::detect_windows_ui_language().to_string(),
+    })
+}
+
+#[tauri::command]
+fn set_ui_language(lang: String, app: AppHandle) -> Result<String, String> {
+    let saved = antipod_core::save_ui_language(Some(lang.clone()))
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| "en".to_string());
+    refresh_tray(&app);
+    Ok(saved)
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -1851,6 +1910,8 @@ pub fn run() {
             delete_config_snapshot,
             get_autostart,
             set_autostart,
+            get_ui_language,
+            set_ui_language,
             hide_to_tray,
             self_update_antipod,
             open_releases,

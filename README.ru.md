@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Возможности релиза `v3.4.0`
+## ✨ Возможности релиза `v3.5.0`
 
 Нажми на нужный раздел ниже, чтобы раскрыть подробное описание и настройки:
 
@@ -194,11 +194,20 @@
 
 </details>
 
+<details>
+<summary><b>13. Двуязычный интерфейс (RU / EN) с автоопределением языка Windows (`v3.5.0`)</b></summary>
+<br>
+
+- **Переключатель `RU | EN` прямо в `Top Bar`:** мгновенное переключение всего интерфейса AntiPod и меню системного трея Windows между русским и английским языками в 1 клик.
+- **Автоопределение языка Windows при первом запуске:** при чистом старте (`ui_language` в `profiles.toml` и `localStorage`) программа сама определяет системную локаль (`HKCU\Control Panel\International\LocaleName` + `navigator.language`), сохраняет выбор и синхронизирует меню трея.
+
+</details>
+
 ---
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v3.4.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v3.5.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* Перейдите в **Настройки → Антидетект-браузер (Local API)**, выберите браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.

@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v3.4.0`)
+## ✨ Release Features (`v3.5.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -194,11 +194,20 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>13. Bilingual UI (RU / EN) with Windows Locale Auto-Detection (`v3.5.0`)</b></summary>
+<br>
+
+- **Top Bar `RU | EN` Switcher:** Switch the entire AntiPod GUI and Windows System Tray menu between **Russian** and **English** in one click right from the Top Bar.
+- **First-Launch Windows Auto-Detection:** Automatically detects the active Windows locale (`HKCU\Control Panel\International\LocaleName` and WebView `navigator.language`) on first launch (`profiles.toml` `ui_language` + `localStorage`) so English Windows users start in English and Russian users start in Russian.
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v3.4.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.5.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.
