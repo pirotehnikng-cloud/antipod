@@ -12,6 +12,7 @@ pub mod mostlogin;
 pub mod oauth;
 pub mod proxy;
 pub mod russian_patch;
+pub mod store;
 pub mod theme;
 pub mod worktree;
 
@@ -61,7 +62,13 @@ pub use oauth::{
     apply_external_browser_setting, copy_to_clipboard, extract_url_from_args,
     handle_intercepted_url, take_last_oauth_notice,
 };
-pub use proxy::{mask_proxy_str, test_proxy, ProxyBridge, ProxyConfig, ProxyScheme, ProxyTestResult};
+pub use proxy::{
+    mask_proxy_str, test_proxy, ProxyBridge, ProxyConfig, ProxyScheme, ProxyTestResult,
+};
+pub use store::{
+    create_custom_skill, install_store_item_to_target, list_store_catalog,
+    uninstall_store_item_from_target, StoreCatalogEntry, StoreItem, StoreKind,
+};
 
 #[derive(Debug, Error)]
 pub enum CoreError {

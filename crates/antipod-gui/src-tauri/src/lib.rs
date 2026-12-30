@@ -1429,6 +1429,63 @@ fn delete_workspace(
 }
 
 #[tauri::command]
+fn list_store_items() -> Result<Vec<antipod_core::StoreCatalogEntry>, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(antipod_core::list_store_catalog(&cfg))
+}
+
+#[tauri::command]
+fn install_store_item(
+    item_id: String,
+    target: String,
+    env_values: Option<std::collections::HashMap<String, String>>,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let envs = env_values.unwrap_or_default();
+    let count = antipod_core::install_store_item_to_target(&cfg, &item_id, &target, &envs)
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("AntiPod Store: установлено \"{item_id}\" -> {target} (затронуто: {count})"),
+    );
+    Ok(count)
+}
+
+#[tauri::command]
+fn uninstall_store_item(
+    item_id: String,
+    target: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let count = antipod_core::uninstall_store_item_from_target(&cfg, &item_id, &target)
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("AntiPod Store: удалено \"{item_id}\" из {target} (затронуто: {count})"),
+    );
+    Ok(count)
+}
+
+#[tauri::command]
+fn save_custom_skill(
+    name: String,
+    summary: String,
+    markdown: String,
+    permissions: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::StoreItem, String> {
+    let item = antipod_core::create_custom_skill(&name, &summary, &markdown, permissions)
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("AntiPod Store: сохранён пользовательский скилл \"{}\"", item.name),
+    );
+    Ok(item)
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -1580,6 +1637,10 @@ pub fn run() {
             list_workspaces,
             save_workspace,
             delete_workspace,
+            list_store_items,
+            install_store_item,
+            uninstall_store_item,
+            save_custom_skill,
             get_autostart,
             set_autostart,
             hide_to_tray,

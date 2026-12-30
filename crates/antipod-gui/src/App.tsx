@@ -234,6 +234,27 @@ interface MostLoginProfileInfo {
   name: string;
 }
 
+type StoreKind = "skill" | "mcp";
+type StoreFilter = "all" | "skill" | "mcp" | "user" | "installed";
+
+interface StoreCatalogEntry {
+  id: string;
+  kind: StoreKind;
+  name: string;
+  summary: string;
+  description: string;
+  version: string;
+  source: string;
+  permissions: string[];
+  token_estimate: number;
+  skill_markdown: string | null;
+  mcp_command: string | null;
+  mcp_args: string[];
+  env_keys: string[];
+  installed_in: string[];
+  cached: boolean;
+}
+
 function formatBrowserLabel(
   p: ProfileStatus,
   mlProfiles: MostLoginProfileInfo[],
@@ -268,7 +289,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.1.0");
+  const [appVersion, setAppVersion] = useState("3.2.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -330,6 +351,23 @@ export default function App() {
   const [memScope, setMemScope] = useState("global");
   const [memTags, setMemTags] = useState("");
   const [memContent, setMemContent] = useState("");
+
+  const [storeItems, setStoreItems] = useState<StoreCatalogEntry[]>([]);
+  const [storeFilter, setStoreFilter] = useState<StoreFilter>("all");
+  const [storeSearch, setStoreSearch] = useState("");
+  const [activeStoreItem, setActiveStoreItem] =
+    useState<StoreCatalogEntry | null>(null);
+  const [storeTarget, setStoreTarget] = useState("global");
+  const [storeEnvInputs, setStoreEnvInputs] = useState<Record<string, string>>(
+    {}
+  );
+  const [showNewSkillModal, setShowNewSkillModal] = useState(false);
+  const [newSkillName, setNewSkillName] = useState("");
+  const [newSkillSummary, setNewSkillSummary] = useState("");
+  const [newSkillMarkdown, setNewSkillMarkdown] = useState(
+    "---\nname: my-custom-skill\ndescription: Описание нового скилла\n---\n\n# Инструкция\n1. Чётко следуй требованиям задачи.\n"
+  );
+  const [newSkillPerms, setNewSkillPerms] = useState<string[]>(["Файлы"]);
 
   const [enableMcpMemory, setEnableMcpMemory] = useState(true);
   const [enableRuPatch, setEnableRuPatch] = useState(false);
@@ -401,7 +439,7 @@ export default function App() {
 
   async function refresh() {
     try {
-      const [list, auto, intercept, notice, logList, poolList, wsList] =
+      const [list, auto, intercept, notice, logList, poolList, wsList, storeList] =
         await Promise.all([
           invoke<ProfileStatus[]>("list_profiles"),
           invoke<boolean>("get_autostart"),
@@ -410,9 +448,14 @@ export default function App() {
           invoke<string[]>("get_logs"),
           invoke<ProxyPoolItem[]>("list_proxy_pool"),
           invoke<WorkspaceEntry[]>("list_workspaces"),
+          invoke<StoreCatalogEntry[]>("list_store_items"),
         ]);
       setProxyPool(poolList);
       setWorkspaces(wsList);
+      setStoreItems(storeList);
+      setActiveStoreItem((prev) =>
+        prev ? storeList.find((x) => x.id === prev.id) ?? null : null
+      );
       for (const p of list) {
         const wasRunning = prevRunningRef.current[p.name];
         const isRunning = p.pid !== null;
@@ -1216,6 +1259,92 @@ export default function App() {
       await refresh();
     } catch (err) {
       setStatusMsg(`Ошибка удаления карточки: ${String(err)}`);
+    }
+  }
+
+  function handleOpenStoreItem(item: StoreCatalogEntry) {
+    setActiveStoreItem(item);
+    const envs: Record<string, string> = {};
+    for (const k of item.env_keys) {
+      envs[k] = "";
+    }
+    setStoreEnvInputs(envs);
+    if (profiles.length === 1) {
+      setStoreTarget(`profile:${profiles[0].name}`);
+    } else {
+      setStoreTarget("global");
+    }
+  }
+
+  async function handleInstallStoreItem() {
+    if (!activeStoreItem) return;
+    setBusy(true);
+    try {
+      const envPayload: Record<string, string> = {};
+      for (const k of activeStoreItem.env_keys) {
+        const v = (storeEnvInputs[k] ?? "").trim();
+        if (v) envPayload[k] = v;
+      }
+      const affected = await invoke<number>("install_store_item", {
+        itemId: activeStoreItem.id,
+        target: storeTarget,
+        envValues: Object.keys(envPayload).length > 0 ? envPayload : null,
+      });
+      setStatusMsg(
+        `"${activeStoreItem.name}" установлено (затронуто профилей: ${affected})`
+      );
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка установки из Store: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleUninstallStoreItem() {
+    if (!activeStoreItem) return;
+    setBusy(true);
+    try {
+      const affected = await invoke<number>("uninstall_store_item", {
+        itemId: activeStoreItem.id,
+        target: storeTarget,
+      });
+      setStatusMsg(
+        `"${activeStoreItem.name}" удалено (затронуто профилей: ${affected})`
+      );
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка удаления из Store: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateCustomSkill(e: FormEvent) {
+    e.preventDefault();
+    if (!newSkillName.trim() || !newSkillMarkdown.trim()) return;
+    setBusy(true);
+    try {
+      const created = await invoke<StoreCatalogEntry>("save_custom_skill", {
+        name: newSkillName.trim(),
+        summary: newSkillSummary.trim(),
+        markdown: newSkillMarkdown,
+        permissions: newSkillPerms.length > 0 ? newSkillPerms : ["Файлы"],
+      });
+      setShowNewSkillModal(false);
+      setNewSkillName("");
+      setNewSkillSummary("");
+      setStatusMsg(`Скилл "${created.name}" добавлен в AntiPod Store`);
+      await refresh();
+      setActiveStoreItem({
+        ...created,
+        installed_in: [],
+        cached: true,
+      });
+    } catch (err) {
+      setStatusMsg(`Ошибка создания скилла: ${String(err)}`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -2031,7 +2160,7 @@ export default function App() {
               title="Каталог скиллов (SKILL.md) и MCP-серверов"
             >
               <span>Store</span>
-              <span className="v3-nav-count">v3</span>
+              <span className="v3-nav-count">{storeItems.length}</span>
             </button>
             <button
               type="button"
@@ -2818,38 +2947,157 @@ export default function App() {
             </>
           )}
 
-          {/* 5. STORE PREVIEW (STAGE 3) */}
-          {v3Section === "store" && (
-            <>
-              <div className="v3-section-head">
-                <div>
-                  <h2>AntiPod Store</h2>
-                  <p className="v3-section-sub">
-                    Единый каталог навыков (<code>SKILL.md</code>) и MCP-серверов
-                    с общим кэшем — запланирован на Этап 3
-                  </p>
-                </div>
-              </div>
-              <div className="panel-box">
-                <h3>Что появится на Этапе 3</h3>
-                <p className="modal-desc" style={{ marginBottom: 4 }}>
-                  Установка проверенных скиллов и MCP в 1 клик (по профилю, по
-                  тегу или глобально) с показом требуемых прав (<code>Файлы</code>,{" "}
-                  <code>Сеть</code>, <code>Терминал</code>, <code>API-ключ</code>) и
-                  автообновлением.
-                </p>
-                <div className="card-actions">
+          {/* 5. ANTIPOD STORE (STAGE 3) */}
+          {v3Section === "store" && (() => {
+            const q = storeSearch.trim().toLowerCase();
+            const filteredStore = storeItems.filter((item) => {
+              if (storeFilter === "skill" && item.kind !== "skill") return false;
+              if (storeFilter === "mcp" && item.kind !== "mcp") return false;
+              if (storeFilter === "user" && item.source !== "user") return false;
+              if (
+                storeFilter === "installed" &&
+                item.installed_in.length === 0
+              ) {
+                return false;
+              }
+              if (!q) return true;
+              return (
+                item.name.toLowerCase().includes(q) ||
+                item.summary.toLowerCase().includes(q) ||
+                item.description.toLowerCase().includes(q) ||
+                item.permissions.some((pm) => pm.toLowerCase().includes(q))
+              );
+            });
+            return (
+              <>
+                <div className="v3-section-head">
+                  <div>
+                    <h2>AntiPod Store</h2>
+                    <p className="v3-section-sub">
+                      Каталог скиллов (<code>SKILL.md</code>) и MCP-серверов с
+                      правами доступа, локальным кэшем и установкой по профилям и
+                      тегам
+                    </p>
+                  </div>
                   <button
                     type="button"
                     className="btn-primary"
-                    onClick={() => handleSelectSection("settings")}
+                    onClick={() => setShowNewSkillModal(true)}
                   >
-                    Настроить встроенный MCP-сервер сейчас
+                    + Сохранить как скилл
                   </button>
                 </div>
-              </div>
-            </>
-          )}
+
+                <div className="store-toolbar">
+                  <div className="store-pills">
+                    {(
+                      [
+                        ["all", `Все (${storeItems.length})`],
+                        [
+                          "skill",
+                          `Скиллы (${storeItems.filter((i) => i.kind === "skill").length})`,
+                        ],
+                        [
+                          "mcp",
+                          `MCP (${storeItems.filter((i) => i.kind === "mcp").length})`,
+                        ],
+                        [
+                          "user",
+                          `Мои скиллы (${storeItems.filter((i) => i.source === "user").length})`,
+                        ],
+                        [
+                          "installed",
+                          `Установленные (${storeItems.filter((i) => i.installed_in.length > 0).length})`,
+                        ],
+                      ] as [StoreFilter, string][]
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`store-pill ${storeFilter === key ? "active" : ""}`}
+                        onClick={() => setStoreFilter(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    className="store-search"
+                    value={storeSearch}
+                    onChange={(e) => setStoreSearch(e.target.value)}
+                    placeholder="Поиск по скиллам, MCP, правам..."
+                  />
+                </div>
+
+                {filteredStore.length === 0 ? (
+                  <div className="empty">
+                    <p>По выбранному фильтру ничего не найдено.</p>
+                  </div>
+                ) : (
+                  <section className="grid">
+                    {filteredStore.map((item) => (
+                      <div
+                        className="card store-card"
+                        key={item.id}
+                        onClick={() => handleOpenStoreItem(item)}
+                      >
+                        <div className="card-head">
+                          <div className="card-title">
+                            <span
+                              className="engine-badge"
+                              title={
+                                item.kind === "skill"
+                                  ? "Инструкция SKILL.md"
+                                  : "MCP-сервер"
+                              }
+                            >
+                              {item.kind === "skill" ? "SKILL" : "MCP"}
+                            </span>
+                            <strong>{item.name}</strong>
+                          </div>
+                          {item.installed_in.length > 0 ? (
+                            <span className="pill running">
+                              Уст.: {item.installed_in.length}
+                            </span>
+                          ) : (
+                            <span className="pill stopped">Доступно</span>
+                          )}
+                        </div>
+                        <div className="card-meta">
+                          <div className="card-sub">{item.summary}</div>
+                          <div className="store-perms">
+                            {item.permissions.map((perm) => (
+                              <span
+                                key={perm}
+                                className={`perm-chip ${
+                                  perm === "Терминал" || perm === "API-ключ"
+                                    ? "warn"
+                                    : ""
+                                }`}
+                              >
+                                {perm}
+                              </span>
+                            ))}
+                            {item.source === "user" && (
+                              <span className="perm-chip">Мой скилл</span>
+                            )}
+                          </div>
+                          <div className="store-meta-row">
+                            <span>~{item.token_estimate} токенов</span>
+                            <span>
+                              v{item.version} ·{" "}
+                              {item.cached ? "Кэш ✓" : item.source}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </section>
+                )}
+              </>
+            );
+          })()}
 
           {/* 6. ACTIVITY & LOGS SECTION */}
           {v3Section === "activity" && (
@@ -3394,6 +3642,7 @@ export default function App() {
                   ["engines", "Перейти: Исполнители"],
                   ["proxies", "Перейти: Пул прокси"],
                   ["memory", "Перейти: Память и поиск"],
+                  ["store", "Перейти: AntiPod Store (скиллы и MCP)"],
                   ["settings", "Перейти: Настройки"],
                 ] as [V3Section, string][]
               )
@@ -3416,6 +3665,38 @@ export default function App() {
                     <span className="cmd-item-sub">Раздел</span>
                   </button>
                 ))}
+              {cmdQuery.trim() &&
+                storeItems
+                  .filter(
+                    (it) =>
+                      it.name
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase()) ||
+                      it.summary
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase())
+                  )
+                  .slice(0, 6)
+                  .map((it) => (
+                    <button
+                      key={`cmd-st-${it.id}`}
+                      type="button"
+                      className="cmd-item"
+                      onClick={() => {
+                        setShowCmdPalette(false);
+                        handleSelectSection("store");
+                        handleOpenStoreItem(it);
+                      }}
+                    >
+                      <span>
+                        <strong>{it.name}</strong> ·{" "}
+                        <span className="cmd-item-sub">{it.summary}</span>
+                      </span>
+                      <span className="cmd-item-sub">
+                        Store ({it.kind.toUpperCase()})
+                      </span>
+                    </button>
+                  ))}
             </div>
           </div>
         </div>
@@ -3633,6 +3914,244 @@ export default function App() {
               </button>
               <button type="submit" className="btn-primary" disabled={busy}>
                 {busy ? "Копирование..." : "Импортировать"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ANTIPOD STORE SLIDE-OVER DRAWER */}
+      {activeStoreItem && (
+        <div
+          className="v3-drawer-backdrop"
+          onClick={() => setActiveStoreItem(null)}
+        >
+          <aside className="v3-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="v3-drawer-head">
+              <div>
+                <div className="card-title">
+                  <span className="engine-badge">
+                    {activeStoreItem.kind === "skill" ? "SKILL" : "MCP"}
+                  </span>
+                  <h3>{activeStoreItem.name}</h3>
+                </div>
+                <div className="v3-section-sub">
+                  v{activeStoreItem.version} · ~{activeStoreItem.token_estimate}{" "}
+                  токенов ·{" "}
+                  {activeStoreItem.source === "user"
+                    ? "Пользовательский"
+                    : "Встроенный каталог"}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setActiveStoreItem(null)}
+                title="Закрыть панель"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="store-perms">
+              {activeStoreItem.permissions.map((perm) => (
+                <span
+                  key={perm}
+                  className={`perm-chip ${
+                    perm === "Терминал" || perm === "API-ключ" ? "warn" : ""
+                  }`}
+                >
+                  Права: {perm}
+                </span>
+              ))}
+              {activeStoreItem.cached && (
+                <span className="perm-chip">Локальный кэш ✓</span>
+              )}
+            </div>
+
+            <p className="modal-desc" style={{ marginBottom: 0 }}>
+              {activeStoreItem.description}
+            </p>
+
+            {activeStoreItem.installed_in.length > 0 && (
+              <div className="v3-drawer-section">
+                <label>Сейчас установлено в профилях:</label>
+                <div className="store-perms">
+                  {activeStoreItem.installed_in.map((pn) => (
+                    <span key={pn} className="pill running">
+                      {pn}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="v3-drawer-section">
+              <label>
+                {activeStoreItem.kind === "skill"
+                  ? "Предпросмотр SKILL.md"
+                  : "Команда запуска MCP"}
+              </label>
+              <pre className="v3-drawer-pre">
+                {activeStoreItem.kind === "skill"
+                  ? activeStoreItem.skill_markdown ?? ""
+                  : `${activeStoreItem.mcp_command ?? ""} ${(activeStoreItem.mcp_args ?? []).join(" ")}`}
+              </pre>
+            </div>
+
+            {activeStoreItem.env_keys.length > 0 && (
+              <div className="v3-drawer-section">
+                <label>Переменные окружения / API-ключи (необязательно):</label>
+                {activeStoreItem.env_keys.map((ek) => (
+                  <input
+                    key={ek}
+                    type="password"
+                    value={storeEnvInputs[ek] ?? ""}
+                    onChange={(e) =>
+                      setStoreEnvInputs((prev) => ({
+                        ...prev,
+                        [ek]: e.target.value,
+                      }))
+                    }
+                    placeholder={ek}
+                  />
+                ))}
+              </div>
+            )}
+
+            <div className="v3-drawer-section">
+              <label>Куда установить / откуда удалить:</label>
+              <select
+                value={storeTarget}
+                onChange={(e) => setStoreTarget(e.target.value)}
+              >
+                <option value="global">
+                  Глобально (во все {profiles.length} профил.)
+                </option>
+                {allTags.map((tag) => (
+                  <option key={`tag:${tag}`} value={`tag:${tag}`}>
+                    По тегу: #{tag}
+                  </option>
+                ))}
+                {profiles.map((p) => (
+                  <option key={`profile:${p.name}`} value={`profile:${p.name}`}>
+                    Профиль: {p.name} ({engineLabel(p.engine ?? "antigravity")})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="modal-actions" style={{ marginTop: "auto" }}>
+              {activeStoreItem.installed_in.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-danger"
+                  onClick={() => void handleUninstallStoreItem()}
+                  disabled={busy}
+                >
+                  Удалить из выбранного
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => void handleInstallStoreItem()}
+                disabled={busy}
+              >
+                {busy ? "Применение..." : "Установить в 1 клик"}
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* SAVE CUSTOM SKILL MODAL */}
+      {showNewSkillModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowNewSkillModal(false)}
+        >
+          <form
+            className="modal-card"
+            style={{ maxWidth: 560 }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreateCustomSkill}
+          >
+            <div className="modal-head">
+              <h2>Сохранить как скилл (SKILL.md)</h2>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setShowNewSkillModal(false)}
+              >
+                ×
+              </button>
+            </div>
+            <p className="modal-desc">
+              Сохраните удачный промпт или регламент в AntiPod Store, чтобы
+              устанавливать его в 1 клик в любые профили, проекты и движки.
+            </p>
+            <div className="form-grid" style={{ gap: 10 }}>
+              <input
+                type="text"
+                required
+                value={newSkillName}
+                onChange={(e) => setNewSkillName(e.target.value)}
+                placeholder="Название скилла (например: Strict TypeScript Audit)"
+              />
+              <input
+                type="text"
+                value={newSkillSummary}
+                onChange={(e) => setNewSkillSummary(e.target.value)}
+                placeholder="Краткое описание (1 строка)"
+              />
+              <div className="store-perms">
+                {["Файлы", "Сеть", "Терминал", "API-ключ"].map((perm) => {
+                  const checked = newSkillPerms.includes(perm);
+                  return (
+                    <label
+                      key={perm}
+                      className="toggle"
+                      style={{ marginRight: 10 }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setNewSkillPerms((prev) =>
+                              prev.includes(perm) ? prev : [...prev, perm]
+                            );
+                          } else {
+                            setNewSkillPerms((prev) =>
+                              prev.filter((x) => x !== perm)
+                            );
+                          }
+                        }}
+                      />
+                      <span>{perm}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <textarea
+                className="handoff-textarea"
+                style={{ minHeight: 180 }}
+                required
+                value={newSkillMarkdown}
+                onChange={(e) => setNewSkillMarkdown(e.target.value)}
+              />
+            </div>
+            <div className="modal-actions" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                onClick={() => setShowNewSkillModal(false)}
+                disabled={busy}
+              >
+                Отмена
+              </button>
+              <button type="submit" className="btn-primary" disabled={busy}>
+                {busy ? "Сохранение..." : "Сохранить в Store"}
               </button>
             </div>
           </form>
