@@ -38,7 +38,7 @@ pub fn prepare_profile_dirs(
 
     if let Ok(real_home) = env::var("USERPROFILE") {
         let real_home_path = PathBuf::from(real_home);
-        for folder in [".ssh", ".crossmem", ".antigravity-features-v2"] {
+        for folder in [".crossmem", ".antigravity-features-v2"] {
             let target = real_home_path.join(folder);
             ensure_junction(&home.join(folder), &target)?;
         }
@@ -305,6 +305,109 @@ pub fn import_system_account(
     }
 
     Ok(stats)
+}
+
+pub fn profile_ssh_status(profiles_root: &Path, profile_name: &str) -> String {
+    let ssh_dir = profiles_root
+        .join(profile_name)
+        .join("home")
+        .join(".ssh");
+    match fs::symlink_metadata(&ssh_dir) {
+        Ok(meta) if meta.file_type().is_symlink() => "linked".to_string(),
+        Ok(meta) if meta.is_dir() => {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                // FILE_ATTRIBUTE_REPARSE_POINT = 0x400 (junction)
+                if meta.file_attributes() & 0x400 != 0 {
+                    return "linked".to_string();
+                }
+            }
+            "local".to_string()
+        }
+        _ => "none".to_string(),
+    }
+}
+
+fn find_host_ssh_dir() -> Option<PathBuf> {
+    if let Ok(real_home) = env::var("USERPROFILE") {
+        let p = PathBuf::from(real_home).join(".ssh");
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(username) = env::var("USERNAME") {
+        let sys_drive = env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let p = PathBuf::from(format!("{sys_drive}\\Users\\{username}\\.ssh"));
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+pub fn connect_profile_ssh(
+    profiles_root: &Path,
+    profile_name: &str,
+    mode: &str,
+) -> Result<String, CoreError> {
+    let host_ssh = find_host_ssh_dir().ok_or_else(|| {
+        CoreError::Isolation("Папка .ssh не найдена в системном профиле пользователя".to_string())
+    })?;
+    let home_dir = profiles_root.join(profile_name).join("home");
+    fs::create_dir_all(&home_dir)?;
+    let dst_ssh = home_dir.join(".ssh");
+
+    if fs::symlink_metadata(&dst_ssh).is_ok() {
+        disconnect_profile_ssh(profiles_root, profile_name)?;
+    }
+
+    if mode == "copy" {
+        let mut stats = SystemImportStats::default();
+        copy_dir_filtered(&host_ssh, &dst_ssh, &[], &[], &mut stats)?;
+        return Ok(format!(
+            "Скопировано файлов SSH в профиль \"{profile_name}\": {}",
+            stats.files_copied
+        ));
+    }
+
+    #[cfg(windows)]
+    {
+        if junction::create(&host_ssh, &dst_ssh).is_ok() {
+            return Ok(format!(
+                "Подключён SSH-доступ (junction) к профилю \"{profile_name}\""
+            ));
+        }
+    }
+
+    let mut stats = SystemImportStats::default();
+    copy_dir_filtered(&host_ssh, &dst_ssh, &[], &[], &mut stats)?;
+    Ok(format!(
+        "Скопированы ключи SSH в профиль \"{profile_name}\" ({} файлов)",
+        stats.files_copied
+    ))
+}
+
+pub fn disconnect_profile_ssh(profiles_root: &Path, profile_name: &str) -> Result<(), CoreError> {
+    let dst_ssh = profiles_root
+        .join(profile_name)
+        .join("home")
+        .join(".ssh");
+    let Ok(meta) = fs::symlink_metadata(&dst_ssh) else {
+        return Ok(());
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_type().is_symlink() || (meta.file_attributes() & 0x400 != 0) {
+            fs::remove_dir(&dst_ssh)?;
+            return Ok(());
+        }
+    }
+    if meta.is_dir() {
+        fs::remove_dir_all(&dst_ssh)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

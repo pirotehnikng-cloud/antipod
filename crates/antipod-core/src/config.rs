@@ -20,6 +20,42 @@ pub enum LaunchMode {
     App,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineKind {
+    #[default]
+    Antigravity,
+    Opencode,
+    ClaudeCode,
+    Cursor,
+    Codex,
+    CustomCli,
+}
+
+impl EngineKind {
+    pub fn short_badge(self) -> &'static str {
+        match self {
+            Self::Antigravity => "AG",
+            Self::Opencode => "OC",
+            Self::ClaudeCode => "CC",
+            Self::Cursor => "CR",
+            Self::Codex => "CX",
+            Self::CustomCli => "CLI",
+        }
+    }
+
+    pub fn default_command(self) -> Option<&'static str> {
+        match self {
+            Self::Antigravity => None,
+            Self::Opencode => Some("opencode"),
+            Self::ClaudeCode => Some("claude"),
+            Self::Cursor => Some("cursor"),
+            Self::Codex => Some("codex"),
+            Self::CustomCli => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProxyEntry {
     pub id: String,
@@ -48,6 +84,8 @@ fn default_scope() -> String {
 pub struct ProfileConfig {
     pub name: String,
     #[serde(default)]
+    pub engine: EngineKind,
+    #[serde(default)]
     pub mode: LaunchMode,
     #[serde(default = "default_color")]
     pub titlebar_color: String,
@@ -64,6 +102,10 @@ pub struct ProfileConfig {
     pub proxy: Option<String>,
     #[serde(default)]
     pub proxy_id: Option<String>,
+    #[serde(default)]
+    pub custom_command: Option<String>,
+    #[serde(default)]
+    pub extra_env: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -122,6 +164,7 @@ impl Default for AppConfig {
             profiles: vec![
                 ProfileConfig {
                     name: "personal".to_string(),
+                    engine: EngineKind::Antigravity,
                     mode: LaunchMode::Ide,
                     titlebar_color: "#1f4e3d".to_string(),
                     default_project: PathBuf::from(r"C:\Projects"),
@@ -131,10 +174,13 @@ impl Default for AppConfig {
                     mostlogin_profile_id: None,
                     proxy: None,
                     proxy_id: None,
+                    custom_command: None,
+                    extra_env: None,
                     tags: Vec::new(),
                 },
                 ProfileConfig {
                     name: "work".to_string(),
+                    engine: EngineKind::Antigravity,
                     mode: LaunchMode::Ide,
                     titlebar_color: "#2b3a55".to_string(),
                     default_project: PathBuf::from(r"C:\Projects"),
@@ -144,6 +190,8 @@ impl Default for AppConfig {
                     mostlogin_profile_id: None,
                     proxy: None,
                     proxy_id: None,
+                    custom_command: None,
+                    extra_env: None,
                     tags: Vec::new(),
                 },
             ],

@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v3.0.0`)
+## ✨ Release Features (`v3.1.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -150,11 +150,22 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>9. Multi-Vendor Engines, Quick Account Switch, Neutral Handoff &amp; Opt-In SSH (`v3.1.0`)</b></summary>
+<br>
+
+- **Multi-Engine Profiles:** Alongside **Antigravity (`AG`)**, launch isolated profiles for **OpenCode (`OC`)**, **Claude Code (`CC`)**, **Cursor (`CR`)**, **Codex (`CX`)**, or a **Custom CLI (`CLI`)** with custom commands, API-key `KEY=VALUE` environment overrides, proxy variables, and automatic `antipod-memory` MCP registration (`opencode.json`, `.claude.json`, `.cursor/mcp.json`, `.codex/config.toml`).
+- **Quick Account Switch (1 Click):** When one account hits quota, click **Эстафета → Сменить аккаунт (1 клик)** to copy the prompt, transfer branch files, launch/focus the target profile, and optionally stop the old one.
+- **Cross-Vendor Neutral Handoff:** Switch between Antigravity format and a neutral Markdown snapshot (`Goal / Files / Done / Next Step / Rules`) to pass tasks cleanly between Antigravity, OpenCode, Claude Code, Cursor, and Codex.
+- **Opt-In SSH Access (`Connect SSH`):** Profiles are strictly isolated from `~/.ssh` by default; connect or disconnect SSH keys explicitly via a button in the profile `⋮` menu or during handoff (never automatic).
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v3.0.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.1.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

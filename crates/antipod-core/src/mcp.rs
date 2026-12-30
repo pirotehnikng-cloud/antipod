@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
+use crate::config::EngineKind;
 use crate::memory::{delete_memory, list_memories, save_memory, search_chats, search_memories};
 use crate::CoreError;
 
@@ -67,6 +68,92 @@ pub fn sync_mcp_memory_config(
     write_mcp_memory_file(&legacy_path, server_exe)?;
     write_mcp_memory_file(&config_path, server_exe)?;
     Ok(())
+}
+
+pub fn sync_external_engine_mcp(
+    profile_home: &Path,
+    engine: EngineKind,
+    server_exe: Option<&Path>,
+) -> Result<(), CoreError> {
+    match engine {
+        EngineKind::Antigravity => sync_mcp_memory_config(profile_home, server_exe),
+        EngineKind::ClaudeCode => {
+            write_mcp_memory_file(&profile_home.join(".claude.json"), server_exe)
+        }
+        EngineKind::Cursor => {
+            write_mcp_memory_file(&profile_home.join(".cursor").join("mcp.json"), server_exe)
+        }
+        EngineKind::Opencode => {
+            let cfg_path = profile_home
+                .join(".config")
+                .join("opencode")
+                .join("opencode.json");
+            if let Some(parent) = cfg_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut root: Value = if cfg_path.exists() {
+                let raw = fs::read_to_string(&cfg_path)?;
+                serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(Map::new()))
+            } else {
+                Value::Object(Map::new())
+            };
+            if !root.is_object() {
+                root = Value::Object(Map::new());
+            }
+            let obj = root.as_object_mut().expect("object");
+            if !obj.get("mcp").is_some_and(Value::is_object) {
+                obj.insert("mcp".to_string(), Value::Object(Map::new()));
+            }
+            if let Some(mcp_map) = obj.get_mut("mcp").and_then(Value::as_object_mut) {
+                if let Some(exe) = server_exe {
+                    let cleaned = exe
+                        .to_string_lossy()
+                        .trim_start_matches(r"\\?\")
+                        .to_string();
+                    mcp_map.insert(
+                        "antipod-memory".to_string(),
+                        json!({
+                            "type": "local",
+                            "command": [cleaned, "--mcp-memory"],
+                            "enabled": true
+                        }),
+                    );
+                } else {
+                    mcp_map.remove("antipod-memory");
+                }
+            }
+            fs::write(cfg_path, serde_json::to_string_pretty(&root)?)?;
+            Ok(())
+        }
+        EngineKind::Codex => {
+            let cfg_path = profile_home.join(".codex").join("config.toml");
+            if let Some(parent) = cfg_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut raw = if cfg_path.exists() {
+                fs::read_to_string(&cfg_path)?
+            } else {
+                String::new()
+            };
+            if !raw.contains("[mcp_servers.antipod-memory]") {
+                if let Some(exe) = server_exe {
+                    let cleaned = exe
+                        .to_string_lossy()
+                        .trim_start_matches(r"\\?\")
+                        .replace('\\', "\\\\");
+                    if !raw.is_empty() && !raw.ends_with('\n') {
+                        raw.push('\n');
+                    }
+                    raw.push_str(&format!(
+                        "\n[mcp_servers.antipod-memory]\ncommand = \"{cleaned}\"\nargs = [\"--mcp-memory\"]\n"
+                    ));
+                    fs::write(cfg_path, raw)?;
+                }
+            }
+            Ok(())
+        }
+        EngineKind::CustomCli => sync_mcp_memory_config(profile_home, server_exe),
+    }
 }
 
 pub fn run_mcp_memory_server() -> Result<(), CoreError> {

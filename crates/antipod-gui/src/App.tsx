@@ -4,6 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
+type EngineKind =
+  | "antigravity"
+  | "opencode"
+  | "claude_code"
+  | "cursor"
+  | "codex"
+  | "custom_cli";
 type V3Section =
   | "workspaces"
   | "engines"
@@ -63,8 +70,43 @@ function providerMeta(id: AntidetectProvider) {
   );
 }
 
+function engineBadge(engine: EngineKind): string {
+  switch (engine) {
+    case "opencode":
+      return "OC";
+    case "claude_code":
+      return "CC";
+    case "cursor":
+      return "CR";
+    case "codex":
+      return "CX";
+    case "custom_cli":
+      return "CLI";
+    default:
+      return "AG";
+  }
+}
+
+function engineLabel(engine: EngineKind): string {
+  switch (engine) {
+    case "opencode":
+      return "OpenCode";
+    case "claude_code":
+      return "Claude Code";
+    case "cursor":
+      return "Cursor";
+    case "codex":
+      return "Codex";
+    case "custom_cli":
+      return "Свой CLI";
+    default:
+      return "Antigravity";
+  }
+}
+
 interface ProfileStatus {
   name: string;
+  engine: EngineKind;
   mode: LaunchMode;
   pid: number | null;
   ram_mb: number | null;
@@ -79,6 +121,9 @@ interface ProfileStatus {
   manual_proxy: string | null;
   proxy_id: string | null;
   proxy_display: string | null;
+  custom_command: string | null;
+  extra_env: string | null;
+  ssh_status: string;
   tags: string[];
   conversations_count: number;
   last_active_at: number | null;
@@ -223,7 +268,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.0.0");
+  const [appVersion, setAppVersion] = useState("3.1.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -296,6 +341,12 @@ export default function App() {
     ConversationSummary[]
   >([]);
   const [handoffTargetProfile, setHandoffTargetProfile] = useState("");
+  const [handoffFormat, setHandoffFormat] = useState<"native" | "neutral">(
+    "native"
+  );
+  const [handoffCopyBranch, setHandoffCopyBranch] = useState(true);
+  const [handoffCloseSource, setHandoffCloseSource] = useState(false);
+  const [handoffLinkSsh, setHandoffLinkSsh] = useState(false);
   const [handoffCompressing, setHandoffCompressing] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -312,7 +363,10 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([]);
 
   const [newName, setNewName] = useState("");
+  const [newEngine, setNewEngine] = useState<EngineKind>("antigravity");
   const [newMode, setNewMode] = useState<LaunchMode>("ide");
+  const [newCustomCommand, setNewCustomCommand] = useState("");
+  const [newExtraEnv, setNewExtraEnv] = useState("");
   const [newColor, setNewColor] = useState("#2b3a55");
   const [newProject, setNewProject] = useState("C:\\Projects");
   const [newChromeProfile, setNewChromeProfile] = useState("Profile 1");
@@ -684,7 +738,10 @@ export default function App() {
   function handleDuplicateProfile(p: ProfileStatus) {
     setEditingOriginalName(null);
     setNewName(`${p.name}-copy`);
+    setNewEngine(p.engine ?? "antigravity");
     setNewMode(p.mode);
+    setNewCustomCommand(p.custom_command ?? "");
+    setNewExtraEnv(p.extra_env ?? "");
     setNewColor(p.titlebar_color);
     setNewProject(p.default_project);
     setNewChromeProfile(p.chrome_profile ?? "");
@@ -704,7 +761,10 @@ export default function App() {
   function handleEditProfile(p: ProfileStatus) {
     setEditingOriginalName(p.name);
     setNewName(p.name);
+    setNewEngine(p.engine ?? "antigravity");
     setNewMode(p.mode);
+    setNewCustomCommand(p.custom_command ?? "");
+    setNewExtraEnv(p.extra_env ?? "");
     setNewColor(p.titlebar_color);
     setNewProject(p.default_project);
     setNewChromeProfile(p.chrome_profile ?? "");
@@ -722,6 +782,9 @@ export default function App() {
   function handleOpenNewProfileModal() {
     setEditingOriginalName(null);
     setNewName("");
+    setNewEngine("antigravity");
+    setNewCustomCommand("");
+    setNewExtraEnv("");
     setNewBrowserPath("");
     setNewProfileProvider("");
     setNewMostLoginId("");
@@ -730,6 +793,35 @@ export default function App() {
     setNewProxy("");
     setNewTags("");
     setShowProfileModal(true);
+  }
+
+  async function handleConnectSsh(name: string) {
+    setBusy(true);
+    try {
+      const msg = await invoke<string>("connect_profile_ssh", {
+        name,
+        mode: "junction",
+      });
+      setStatusMsg(msg);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка подключения SSH: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDisconnectSsh(name: string) {
+    setBusy(true);
+    try {
+      const msg = await invoke<string>("disconnect_profile_ssh", { name });
+      setStatusMsg(msg);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка отключения SSH: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   function handleSelectSection(next: V3Section) {
@@ -1162,18 +1254,24 @@ export default function App() {
     try {
       const convs = await invoke<ConversationSummary[]>(
         "list_profile_handoff_conversations",
-        { name },
+        { name }
       );
       setHandoffConversations(convs);
       const targetConvId =
         conversationId ?? convs[0]?.conversation_id ?? undefined;
+      const other = profiles.find((p) => p.name !== name);
+      const nextTarget = other ? other.name : "";
+      setHandoffTargetProfile(nextTarget);
+      const defaultFmt: "native" | "neutral" =
+        other && other.engine !== "antigravity" ? "neutral" : "native";
+      setHandoffFormat(defaultFmt);
+      setHandoffLinkSsh(false);
       const bundle = await invoke<HandoffBundle>("build_profile_handoff", {
         name,
         conversationId: targetConvId ?? null,
+        format: defaultFmt,
       });
       setHandoffData(bundle);
-      const other = profiles.find((p) => p.name !== name);
-      setHandoffTargetProfile(other ? other.name : "");
     } catch (err) {
       setStatusMsg(`Ошибка сборки эстафеты: ${String(err)}`);
     }
@@ -1185,10 +1283,52 @@ export default function App() {
       const bundle = await invoke<HandoffBundle>("build_profile_handoff", {
         name: handoffData.profile_name,
         conversationId: convId,
+        format: handoffFormat,
       });
       setHandoffData(bundle);
     } catch (err) {
       setStatusMsg(`Ошибка загрузки ветки: ${String(err)}`);
+    }
+  }
+
+  async function handleSwitchHandoffFormat(fmt: "native" | "neutral") {
+    setHandoffFormat(fmt);
+    if (!handoffData) return;
+    try {
+      const bundle = await invoke<HandoffBundle>("build_profile_handoff", {
+        name: handoffData.profile_name,
+        conversationId: handoffData.conversation_id ?? null,
+        format: fmt,
+      });
+      setHandoffData(bundle);
+    } catch (err) {
+      setStatusMsg(`Ошибка смены формата эстафеты: ${String(err)}`);
+    }
+  }
+
+  async function handleQuickSwitchAccount() {
+    if (!handoffData || !handoffTargetProfile) return;
+    setBusy(true);
+    try {
+      await navigator.clipboard.writeText(handoffData.prompt);
+      if (handoffCloseSource) {
+        manualStopRef.current.add(handoffData.profile_name);
+      }
+      const msg = await invoke<string>("quick_switch_account", {
+        sourceProfile: handoffData.profile_name,
+        targetProfile: handoffTargetProfile,
+        conversationId: handoffData.conversation_id ?? null,
+        copyBranch: handoffCopyBranch,
+        closeSource: handoffCloseSource,
+        linkSsh: handoffLinkSsh,
+      });
+      setStatusMsg(`${msg} (конспект скопирован в буфер — вставьте через Ctrl+V)`);
+      setHandoffData(null);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка смены аккаунта: ${String(err)}`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -1311,6 +1451,7 @@ export default function App() {
         input: {
           originalName: editingOriginalName,
           name: newName.trim(),
+          engine: newEngine,
           mode: newMode,
           titlebarColor: newColor,
           defaultProject: newProject,
@@ -1320,6 +1461,8 @@ export default function App() {
           mostloginProfileId: newMostLoginId.trim() || null,
           proxy: newProxyMode === "manual" ? newProxy.trim() || null : null,
           proxyId: newProxyMode === "pool" ? newProxyId || null : null,
+          customCommand: newCustomCommand.trim() || null,
+          extraEnv: newExtraEnv.trim() || null,
           tags: newTags
             .split(",")
             .map((t) => t.trim())
@@ -1603,6 +1746,15 @@ export default function App() {
         >
           {p.mostlogin_profile_id ? cardMeta.label : "Браузер"}
         </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => handleOpenHandoff(p.name)}
+          disabled={busy}
+          title="Закончились кредиты? Перенести контекст/ветку на другой аккаунт или движок"
+        >
+          Эстафета
+        </button>
         <div className="menu-wrap">
           <button
             type="button"
@@ -1639,7 +1791,7 @@ export default function App() {
                     marginBottom: 4,
                   }}
                 >
-                  Профиль: {p.name}
+                  Профиль: {p.name} ({engineLabel(p.engine ?? "antigravity")})
                 </div>
                 {isRunning && (
                 <button
@@ -1684,10 +1836,33 @@ export default function App() {
                   setOpenMenuFor(null);
                   handleOpenHandoff(p.name);
                 }}
-                title="Эстафета: перенести контекст или ветку в другой аккаунт"
+                title="Быстрая смена аккаунта или передача контекста в другой движок"
               >
-                Эстафета / перенос ветки
+                Сменить аккаунт / Эстафета
               </button>
+              {p.ssh_status === "none" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuFor(null);
+                    void handleConnectSsh(p.name);
+                  }}
+                  title="Вручную подключить ваш SSH-ключ (~/.ssh) к этому профилю для git push на GitHub"
+                >
+                  Подключить SSH (GitHub)
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenuFor(null);
+                    void handleDisconnectSsh(p.name);
+                  }}
+                  title="Убрать доступ к SSH-ключу (~/.ssh) из этого профиля"
+                >
+                  Отключить SSH ({p.ssh_status})
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -2167,7 +2342,12 @@ export default function App() {
                             </span>
                           )}
                         </span>
-                        <span className="badge">{p.mode.toUpperCase()}</span>
+                        <span className="badge">
+                          {engineBadge(p.engine ?? "antigravity")}
+                          {p.engine === "antigravity" || !p.engine
+                            ? ` · ${p.mode.toUpperCase()}`
+                            : ""}
+                        </span>
                         <span
                           className="card-path"
                           title={proxyBadge?.text || p.proxy_display || "—"}
@@ -2209,7 +2389,23 @@ export default function App() {
                               style={{ backgroundColor: p.titlebar_color }}
                             />
                             <strong>{p.name}</strong>
-                            <span className="badge">AG · {p.mode.toUpperCase()}</span>
+                            <span
+                              className="badge"
+                              title={engineLabel(p.engine ?? "antigravity")}
+                            >
+                              {engineBadge(p.engine ?? "antigravity")}
+                              {p.engine === "antigravity" || !p.engine
+                                ? ` · ${p.mode.toUpperCase()}`
+                                : ""}
+                            </span>
+                            {p.ssh_status !== "none" && (
+                              <span
+                                className="badge"
+                                title="SSH-ключи подключены к этому профилю"
+                              >
+                                SSH ✓
+                              </span>
+                            )}
                             {idx < 9 && (
                               <span
                                 className="hotkey-badge"
@@ -2922,18 +3118,26 @@ export default function App() {
                 required
               />
               <select
-                value={newMode}
-                onChange={(e) => setNewMode(e.target.value as LaunchMode)}
+                value={newEngine}
+                onChange={(e) => setNewEngine(e.target.value as EngineKind)}
+                title="Исполнитель / AI-движок"
               >
-                <option value="ide">IDE</option>
-                <option value="app">Standalone App</option>
+                <option value="antigravity">Antigravity (AG)</option>
+                <option value="opencode">OpenCode (OC)</option>
+                <option value="claude_code">Claude Code (CC)</option>
+                <option value="cursor">Cursor (CR)</option>
+                <option value="codex">Codex (CX)</option>
+                <option value="custom_cli">Свой CLI</option>
               </select>
-              <input
-                type="text"
-                value={newChromeProfile}
-                onChange={(e) => setNewChromeProfile(e.target.value)}
-                placeholder="Профиль Chrome (опц.)"
-              />
+              {newEngine === "antigravity" && (
+                <select
+                  value={newMode}
+                  onChange={(e) => setNewMode(e.target.value as LaunchMode)}
+                >
+                  <option value="ide">IDE</option>
+                  <option value="app">Standalone App</option>
+                </select>
+              )}
               <input
                 type="color"
                 value={newColor}
@@ -2941,6 +3145,47 @@ export default function App() {
                 title="Цвет заголовка окна"
               />
             </div>
+            {newEngine !== "antigravity" ? (
+              <>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="text"
+                    value={newCustomCommand}
+                    onChange={(e) => setNewCustomCommand(e.target.value)}
+                    placeholder={`Команда запуска (опц., по умолчанию для ${engineLabel(newEngine)})`}
+                  />
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <textarea
+                    value={newExtraEnv}
+                    onChange={(e) => setNewExtraEnv(e.target.value)}
+                    placeholder={
+                      "Переменные окружения / API-ключи (по одной на строку, напр.:\nOPENROUTER_API_KEY=sk-...\nANTHROPIC_API_KEY=sk-...)"
+                    }
+                    rows={3}
+                    style={{
+                      width: "100%",
+                      background: "var(--bg)",
+                      color: "var(--text)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 7,
+                      padding: 8,
+                      fontFamily: "Consolas, monospace",
+                      fontSize: 12,
+                    }}
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="form-row" style={{ marginTop: 8 }}>
+                <input
+                  type="text"
+                  value={newChromeProfile}
+                  onChange={(e) => setNewChromeProfile(e.target.value)}
+                  placeholder="Профиль Chrome (опц.)"
+                />
+              </div>
+            )}
             <div className="form-row" style={{ marginTop: 8 }}>
               <select
                 value={newProfileProvider}
@@ -3183,11 +3428,11 @@ export default function App() {
         >
           <div
             className="modal-card"
-            style={{ maxWidth: 640 }}
+            style={{ maxWidth: 680 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="modal-head">
-              <h2>Эстафета контекста ({handoffData.profile_name})</h2>
+              <h2>Эстафета и смена аккаунта ({handoffData.profile_name})</h2>
               <button
                 type="button"
                 className="btn-ghost"
@@ -3198,11 +3443,28 @@ export default function App() {
               </button>
             </div>
             <p className="modal-desc">
-              Собрано сообщений: {handoffData.transcript_messages} · артефактов:{" "}
+              Сообщений: {handoffData.transcript_messages} · артефактов:{" "}
               {handoffData.source_files} · карточек памяти:{" "}
-              {handoffData.memory_cards_used}. Скопируйте конспект и вставьте в
-              новый чат другого аккаунта.
+              {handoffData.memory_cards_used}.
             </p>
+            <div className="card-actions" style={{ marginBottom: 8 }}>
+              <button
+                type="button"
+                className={handoffFormat === "native" ? "btn-primary" : ""}
+                onClick={() => void handleSwitchHandoffFormat("native")}
+                title="Подробный конспект для Antigravity"
+              >
+                Для Antigravity
+              </button>
+              <button
+                type="button"
+                className={handoffFormat === "neutral" ? "btn-primary" : ""}
+                onClick={() => void handleSwitchHandoffFormat("neutral")}
+                title="Нейтральный Markdown-слепок (Цель / Файлы / Сделано / Следующий шаг) для OpenCode, Claude Code, Cursor и Codex"
+              >
+                Нейтральный (OpenCode / Claude / Cursor / Codex)
+              </button>
+            </div>
             {handoffConversations.length > 0 && (
               <div className="form-row" style={{ marginBottom: 8 }}>
                 <select
@@ -3239,7 +3501,7 @@ export default function App() {
                   .filter((p) => p.name !== handoffData.profile_name)
                   .map((p) => (
                     <option key={p.name} value={p.name}>
-                      Перейти в: {p.name} (
+                      Продолжить на: {p.name} [{engineBadge(p.engine ?? "antigravity")}] (
                       {p.pid !== null ? "запущен" : "запустить"})
                     </option>
                   ))}
@@ -3253,24 +3515,66 @@ export default function App() {
                   {handoffCompressing ? "Сжатие..." : "Сжать через Gemini"}
                 </button>
               )}
+            </div>
+            {handoffTargetProfile && (
+              <div className="form-row" style={{ marginTop: 8 }}>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={handoffCopyBranch}
+                    onChange={(e) => setHandoffCopyBranch(e.target.checked)}
+                  />
+                  <span>Перенести файлы ветки</span>
+                </label>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={handoffCloseSource}
+                    onChange={(e) => setHandoffCloseSource(e.target.checked)}
+                  />
+                  <span>Закрыть старый профиль</span>
+                </label>
+                <label
+                  className="toggle"
+                  title="НЕ подключается автоматически — только если отметить вручную для git push"
+                >
+                  <input
+                    type="checkbox"
+                    checked={handoffLinkSsh}
+                    onChange={(e) => setHandoffLinkSsh(e.target.checked)}
+                  />
+                  <span>Подключить SSH-ключ</span>
+                </label>
+              </div>
+            )}
+            <div className="modal-actions" style={{ marginTop: 10 }}>
               <button
                 type="button"
-                className="btn-ghost"
                 onClick={handleCopyConversationFiles}
                 disabled={
                   !handoffTargetProfile || !handoffData.conversation_id
                 }
-                title="Физически скопировать папку ветки (brain + название) в выбранный профиль"
+                title="Скопировать только файлы ветки (brain + название) без переключения"
               >
                 Перенести ветку
               </button>
               <button
                 type="button"
-                className="btn-primary"
                 onClick={handleCopyHandoffAndSwitch}
               >
                 Копировать и перейти
               </button>
+              {handoffTargetProfile && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={handleQuickSwitchAccount}
+                  disabled={busy}
+                  title="В 1 клик: скопировать конспект + перенести ветку + переключиться на новый профиль"
+                >
+                  Сменить аккаунт (1 клик)
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use antipod_core::{LaunchMode, ProfileConfig};
+use antipod_core::{EngineKind, LaunchMode, ProfileConfig};
 use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
@@ -49,6 +49,7 @@ fn append_log(state: &AppState, msg: impl Into<String>) {
 #[derive(Serialize)]
 struct ProfileStatus {
     name: String,
+    engine: EngineKind,
     mode: LaunchMode,
     pid: Option<u32>,
     ram_mb: Option<u64>,
@@ -63,6 +64,9 @@ struct ProfileStatus {
     manual_proxy: Option<String>,
     proxy_id: Option<String>,
     proxy_display: Option<String>,
+    custom_command: Option<String>,
+    extra_env: Option<String>,
+    ssh_status: String,
     tags: Vec<String>,
     conversations_count: usize,
     last_active_at: Option<i64>,
@@ -81,6 +85,7 @@ struct MostLoginSettings {
 struct SaveProfileInput {
     original_name: Option<String>,
     name: String,
+    engine: Option<EngineKind>,
     mode: LaunchMode,
     titlebar_color: String,
     default_project: String,
@@ -90,6 +95,8 @@ struct SaveProfileInput {
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
     proxy_id: Option<String>,
+    custom_command: Option<String>,
+    extra_env: Option<String>,
     tags: Option<Vec<String>>,
 }
 
@@ -357,8 +364,10 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
             let effective_proxy = cfg.effective_proxy(p);
             let proxy_display = antipod_core::mask_proxy_str(effective_proxy.as_deref());
             let act = antipod_core::profile_activity_stats(&profiles_root, &p.name);
+            let ssh_status = antipod_core::profile_ssh_status(&profiles_root, &p.name);
             ProfileStatus {
                 name: p.name.clone(),
+                engine: p.engine,
                 mode: p.mode,
                 pid: stats.map(|s| s.0),
                 ram_mb: stats.map(|s| s.1),
@@ -373,6 +382,9 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
                 manual_proxy: p.proxy.clone(),
                 proxy_id: p.proxy_id.clone(),
                 proxy_display,
+                custom_command: p.custom_command.clone(),
+                extra_env: p.extra_env.clone(),
+                ssh_status,
                 tags: p.tags.clone(),
                 conversations_count: act.conversations_count,
                 last_active_at: act.last_active_at,
@@ -665,6 +677,7 @@ async fn import_system_profile(
     if !cfg.profiles.iter().any(|p| p.name == trimmed) {
         antipod_core::upsert_profile(ProfileConfig {
             name: trimmed.clone(),
+            engine: EngineKind::Antigravity,
             mode,
             titlebar_color: "#2b3a55".to_string(),
             default_project: PathBuf::from(r"C:\Projects"),
@@ -674,6 +687,8 @@ async fn import_system_profile(
             mostlogin_profile_id: None,
             proxy: None,
             proxy_id: None,
+            custom_command: None,
+            extra_env: None,
             tags: Vec::new(),
         })
         .map_err(|e| e.to_string())?;
@@ -771,10 +786,21 @@ fn save_profile(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let normalized_custom_cmd = input
+        .custom_command
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let normalized_extra_env = input
+        .extra_env
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     antipod_core::update_or_rename_profile(
         input.original_name.as_deref(),
         ProfileConfig {
             name: trimmed.to_string(),
+            engine: input.engine.unwrap_or(EngineKind::Antigravity),
             mode: input.mode,
             titlebar_color: input.titlebar_color,
             default_project: PathBuf::from(input.default_project),
@@ -784,6 +810,8 @@ fn save_profile(
             mostlogin_profile_id: normalized_ml_id,
             proxy: normalized_proxy.clone(),
             proxy_id: normalized_proxy_id,
+            custom_command: normalized_custom_cmd,
+            extra_env: normalized_extra_env,
             tags: normalized_tags,
         },
     )
@@ -910,13 +938,130 @@ fn copy_profile_conversation(
 }
 
 #[tauri::command]
+fn connect_profile_ssh(
+    name: String,
+    mode: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let m = mode.as_deref().unwrap_or("junction");
+    let msg = antipod_core::connect_profile_ssh(&cfg.profiles_root, &name, m)
+        .map_err(|e| e.to_string())?;
+    append_log(&state, &msg);
+    Ok(msg)
+}
+
+#[tauri::command]
+fn disconnect_profile_ssh(name: String, state: State<'_, AppState>) -> Result<String, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    antipod_core::disconnect_profile_ssh(&cfg.profiles_root, &name)
+        .map_err(|e| e.to_string())?;
+    let msg = format!("SSH-доступ отключён от профиля \"{name}\"");
+    append_log(&state, &msg);
+    Ok(msg)
+}
+
+#[tauri::command]
+fn quick_switch_account(
+    source_profile: String,
+    target_profile: String,
+    conversation_id: Option<String>,
+    copy_branch: bool,
+    close_source: bool,
+    link_ssh: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let mut actions = Vec::new();
+
+    if copy_branch {
+        if let Some(cid) = conversation_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let copied = antipod_core::copy_conversation_to_profile(
+                &cfg.profiles_root,
+                &source_profile,
+                &target_profile,
+                cid,
+            )
+            .map_err(|e| e.to_string())?;
+            actions.push(format!("ветка скопирована ({copied} файлов)"));
+        }
+    }
+
+    if link_ssh {
+        antipod_core::connect_profile_ssh(&cfg.profiles_root, &target_profile, "junction")
+            .map_err(|e| e.to_string())?;
+        actions.push("SSH подключён".to_string());
+    }
+
+    let already_pid = state
+        .running
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&target_profile)
+        .map(|i| i.pid());
+
+    if let Some(pid) = already_pid {
+        let _ = antipod_core::focus_process_window(pid);
+        actions.push(format!("фокус на \"{target_profile}\""));
+    } else {
+        let target_prof = cfg
+            .profiles
+            .iter()
+            .find(|p| p.name == target_profile)
+            .ok_or_else(|| format!("Профиль '{target_profile}' не найден"))?;
+        let eff_proxy = cfg.effective_proxy(target_prof);
+        let local_proxy = ensure_proxy_url(&state, &target_prof.name, eff_proxy.as_deref())?;
+        let inst = antipod_core::launch_by_name_with_proxy(
+            &cfg,
+            &target_profile,
+            local_proxy.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+        let pid = inst.pid();
+        state
+            .running
+            .lock()
+            .map_err(|e| e.to_string())?
+            .insert(target_profile.clone(), inst);
+        actions.push(format!("запущен \"{target_profile}\" (PID {pid})"));
+    }
+
+    if close_source && source_profile != target_profile {
+        if let Some(inst) = state
+            .running
+            .lock()
+            .map_err(|e| e.to_string())?
+            .remove(&source_profile)
+        {
+            let _ = inst.terminate();
+        }
+        if let Ok(mut bridges) = state.bridges.lock() {
+            bridges.remove(&source_profile);
+        }
+        actions.push(format!("закрыт \"{source_profile}\""));
+    }
+
+    let summary = format!("Смена аккаунта: {}", actions.join(", "));
+    append_log(&state, &summary);
+    refresh_tray(&app);
+    Ok(summary)
+}
+
+#[tauri::command]
 fn build_profile_handoff(
     name: String,
     conversation_id: Option<String>,
+    format: Option<String>,
 ) -> Result<antipod_core::HandoffBundle, String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
-    antipod_core::build_handoff_bundle(&cfg.profiles_root, &name, conversation_id.as_deref())
-        .map_err(|e| e.to_string())
+    antipod_core::build_handoff_bundle(
+        &cfg.profiles_root,
+        &name,
+        conversation_id.as_deref(),
+        format.as_deref(),
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1448,6 +1593,9 @@ pub fn run() {
             delete_memory_card,
             list_profile_handoff_conversations,
             copy_profile_conversation,
+            connect_profile_ssh,
+            disconnect_profile_ssh,
+            quick_switch_account,
             build_profile_handoff,
             get_assistant_settings,
             save_assistant_config

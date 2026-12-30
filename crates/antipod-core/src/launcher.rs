@@ -2,11 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::config::{load_state, save_state, AppConfig, LaunchMode, ProfileConfig};
+use crate::config::{load_state, save_state, AppConfig, EngineKind, LaunchMode, ProfileConfig};
 use crate::discovery::resolve_antigravity_exe;
 use crate::isolation::{apply_isolation_env, prepare_profile_dirs};
 use crate::job::{kill_process_tree, make_managed_job, JobObject};
-use crate::mcp::sync_mcp_memory_config;
+use crate::mcp::sync_external_engine_mcp;
 use crate::oauth::apply_external_browser_setting;
 use crate::russian_patch::apply_profile_locale;
 use crate::theme::apply_titlebar_color;
@@ -116,6 +116,65 @@ fn ensure_windows_user_dirs(home_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+fn apply_extra_env(cmd: &mut Command, raw_env: Option<&str>) {
+    let Some(raw) = raw_env else {
+        return;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if !key.is_empty() {
+                cmd.env(key, val);
+            }
+        }
+    }
+}
+
+fn build_external_engine_command(
+    profile: &ProfileConfig,
+    effective_project: &Path,
+) -> Result<Command, CoreError> {
+    let raw_cmd = profile
+        .custom_command
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| profile.engine.default_command())
+        .ok_or_else(|| {
+            CoreError::Config(format!(
+                "Для профиля '{}' (движок {:?}) не задана команда запуска",
+                profile.name, profile.engine
+            ))
+        })?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x00000010;
+        let mut cmd = Command::new("cmd.exe");
+        if profile.engine == EngineKind::Cursor {
+            cmd.args(["/C", raw_cmd])
+                .arg(effective_project);
+        } else {
+            cmd.args(["/K", raw_cmd])
+                .creation_flags(CREATE_NEW_CONSOLE);
+        }
+        return Ok(cmd);
+    }
+
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", raw_cmd]);
+        Ok(cmd)
+    }
+}
+
 fn launch_profile_internal(
     cfg: &AppConfig,
     name: &str,
@@ -129,7 +188,6 @@ fn launch_profile_internal(
         .find(|p| p.name == name)
         .ok_or_else(|| CoreError::ProfileNotFound(name.to_string()))?;
 
-    let exe = resolve_antigravity_exe(profile.mode, cfg.exe_path.as_ref())?;
     let requested_project = project_override.unwrap_or_else(|| profile.default_project.clone());
 
     let mut state = load_state();
@@ -155,36 +213,45 @@ fn launch_profile_internal(
         ))
     })?;
 
-    apply_titlebar_color(&paths.user_data, &profile.titlebar_color)?;
-
-    let interceptor_exe = if cfg.intercept_oauth {
-        std::env::current_exe().ok()
-    } else {
-        None
-    };
-    apply_external_browser_setting(&paths.user_data, interceptor_exe.as_deref())?;
-
     let mcp_exe = if cfg.enable_mcp_memory {
         std::env::current_exe().ok()
     } else {
         None
     };
-    sync_mcp_memory_config(&paths.home, mcp_exe.as_deref())?;
-    apply_profile_locale(&paths.user_data, cfg.enable_ru_patch)?;
+    sync_external_engine_mcp(&paths.home, profile.engine, mcp_exe.as_deref())?;
 
-    let mut cmd = Command::new(&exe);
-    cmd.arg(format!("--user-data-dir={}", paths.user_data.display()));
+    let mut cmd = if profile.engine == EngineKind::Antigravity {
+        let exe = resolve_antigravity_exe(profile.mode, cfg.exe_path.as_ref())?;
+        apply_titlebar_color(&paths.user_data, &profile.titlebar_color)?;
 
-    if profile.mode == LaunchMode::Ide {
-        cmd.arg(format!("--extensions-dir={}", paths.extensions.display()))
-            .arg(&effective_project);
-    }
+        let interceptor_exe = if cfg.intercept_oauth {
+            std::env::current_exe().ok()
+        } else {
+            None
+        };
+        apply_external_browser_setting(&paths.user_data, interceptor_exe.as_deref())?;
+        apply_profile_locale(&paths.user_data, cfg.enable_ru_patch)?;
+
+        let mut c = Command::new(&exe);
+        c.arg(format!("--user-data-dir={}", paths.user_data.display()));
+
+        if profile.mode == LaunchMode::Ide {
+            c.arg(format!("--extensions-dir={}", paths.extensions.display()))
+                .arg(&effective_project);
+        }
+
+        if let Some(proxy) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+            c.arg(format!("--proxy-server={proxy}"))
+                .arg("--proxy-bypass-list=localhost;127.0.0.1;[::1]")
+                .arg("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1");
+        }
+        c
+    } else {
+        build_external_engine_command(profile, &effective_project)?
+    };
 
     if let Some(proxy) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-        cmd.arg(format!("--proxy-server={proxy}"))
-            .arg("--proxy-bypass-list=localhost;127.0.0.1;[::1]")
-            .arg("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1")
-            .env("HTTP_PROXY", proxy)
+        cmd.env("HTTP_PROXY", proxy)
             .env("HTTPS_PROXY", proxy)
             .env("ALL_PROXY", proxy)
             .env("http_proxy", proxy)
@@ -197,10 +264,11 @@ fn launch_profile_internal(
     cmd.env("ANTIPOD_PROFILE", &profile.name);
     cmd.current_dir(&effective_project);
     apply_isolation_env(&mut cmd, &paths.home, cfg.share_dev_toolchains);
+    apply_extra_env(&mut cmd, profile.extra_env.as_deref());
 
     let child = cmd
         .spawn()
-        .map_err(|e| CoreError::Process(format!("Ошибка запуска {}: {e}", exe.display())))?;
+        .map_err(|e| CoreError::Process(format!("Ошибка запуска {}: {e}", profile.name)))?;
     let pid = child.id();
 
     let job = if managed_job {

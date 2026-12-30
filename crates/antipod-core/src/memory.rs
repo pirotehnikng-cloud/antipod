@@ -698,6 +698,7 @@ pub fn build_handoff_bundle(
     profiles_root: &Path,
     profile_name: &str,
     conversation_id: Option<&str>,
+    format: Option<&str>,
 ) -> Result<HandoffBundle, CoreError> {
     let brain_dir = profiles_root
         .join(profile_name)
@@ -743,6 +744,10 @@ pub fn build_handoff_bundle(
     let mut source_files = 0usize;
     let mut transcript_messages = 0usize;
 
+    let mut goal_excerpt: Option<String> = None;
+    let mut artifact_names: Vec<String> = Vec::new();
+    let mut recent_msgs: Vec<(String, String)> = Vec::new();
+
     if let Some((_, conv_id, conv_path)) = chosen {
         latest_conv_id = Some(conv_id.clone());
         let mut files: Vec<(String, String)> = Vec::new();
@@ -765,6 +770,7 @@ pub fn build_handoff_bundle(
                     if !trimmed.is_empty() {
                         let fname = entry.file_name().to_string_lossy().to_string();
                         let excerpt: String = trimmed.chars().take(3000).collect();
+                        artifact_names.push(fname.clone());
                         files.push((fname, excerpt));
                     }
                 }
@@ -779,11 +785,16 @@ pub fn build_handoff_bundle(
         let msgs = read_transcript_messages(conv_path);
         transcript_messages = msgs.len();
         if !msgs.is_empty() {
+            goal_excerpt = msgs
+                .iter()
+                .find(|(role, _)| role == "Пользователь")
+                .map(|(_, text)| text.chars().take(600).collect());
             let tail_start = msgs.len().saturating_sub(12);
             let mut lines = Vec::new();
             for (role, text) in &msgs[tail_start..] {
                 let snippet: String = text.chars().take(900).collect();
                 let suffix = if text.chars().count() > 900 { "..." } else { "" };
+                recent_msgs.push((role.clone(), format!("{snippet}{suffix}")));
                 lines.push(format!("**{role}:** {snippet}{suffix}"));
             }
             sections.push(format!(
@@ -803,16 +814,65 @@ pub fn build_handoff_bundle(
 
     if !relevant_memories.is_empty() {
         let mut mem_lines = Vec::new();
-        for m in relevant_memories {
+        for m in &relevant_memories {
             mem_lines.push(format!("- **[{}] {}**: {}", m.scope, m.title, m.content));
         }
         sections.push(format!("### Закреплённые карточки памяти\n{}", mem_lines.join("\n")));
     }
 
+    let is_neutral = format
+        .map(str::trim)
+        .is_some_and(|f| f.eq_ignore_ascii_case("neutral"));
+
     let prompt = if sections.is_empty() {
         format!(
             "Продолжаем работу из профиля `{profile_name}`.\nАктивных артефактов и карточек памяти не найдено — опишите текущую задачу или сохраните карточку памяти через MCP."
         )
+    } else if is_neutral {
+        let mut parts = Vec::new();
+        parts.push(format!(
+            "# Нейтральная эстафета задачи (источник: `{profile_name}`)"
+        ));
+        parts.push(
+            "Перенесено для продолжения в другом AI-инструменте (OpenCode / Claude Code / Cursor / Codex / Antigravity)."
+                .to_string(),
+        );
+        if let Some(goal) = goal_excerpt {
+            parts.push(format!("## Цель\n{goal}"));
+        }
+        if !artifact_names.is_empty() {
+            parts.push(format!(
+                "## Артефакты и файлы контекста\n{}",
+                artifact_names
+                    .iter()
+                    .map(|n| format!("- `{n}`"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ));
+        }
+        if !recent_msgs.is_empty() {
+            let log = recent_msgs
+                .iter()
+                .map(|(r, t)| format!("- **{r}:** {t}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            parts.push(format!(
+                "## Что уже сделано (последние шаги из {transcript_messages})\n{log}"
+            ));
+        }
+        if !relevant_memories.is_empty() {
+            let mems = relevant_memories
+                .iter()
+                .map(|m| format!("- **[{}] {}**: {}", m.scope, m.title, m.content))
+                .collect::<Vec<_>>()
+                .join("\n");
+            parts.push(format!("## Общие правила (`antipod-memory`)\n{mems}"));
+        }
+        parts.push(
+            "## Следующий шаг\nИзучи контекст выше (и при необходимости проверь `antipod-memory`) и продолжи выполнение задачи."
+                .to_string(),
+        );
+        parts.join("\n\n")
     } else {
         format!(
             "# Эстафета контекста (из профиля `{profile_name}`)\n\nПродолжи работу с места остановки. Ниже контекст выбранной ветки{} и ключевые правила проекта:\n\n{}",

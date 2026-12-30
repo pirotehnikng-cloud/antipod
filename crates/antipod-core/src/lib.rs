@@ -30,10 +30,13 @@ pub use config::{
     remove_proxy_entry, remove_workspace_entry, save_antidetect_settings, save_assistant_settings,
     save_config, save_intercept_oauth, save_mostlogin_settings, set_mostlogin_cdp_port,
     update_or_rename_profile, upsert_profile, upsert_proxy_entry, upsert_workspace_entry,
-    AppConfig, LaunchMode, ProfileConfig, ProxyEntry, WorkspaceEntry,
+    AppConfig, EngineKind, LaunchMode, ProfileConfig, ProxyEntry, WorkspaceEntry,
 };
-pub use isolation::{clear_profile_cache, import_system_account, SystemImportStats};
-pub use mcp::{run_mcp_memory_server, sync_mcp_memory_config};
+pub use isolation::{
+    clear_profile_cache, connect_profile_ssh, disconnect_profile_ssh, import_system_account,
+    profile_ssh_status, SystemImportStats,
+};
+pub use mcp::{run_mcp_memory_server, sync_external_engine_mcp, sync_mcp_memory_config};
 pub use memory::{
     build_handoff_bundle, copy_conversation_to_profile, delete_memory, list_memories,
     list_profile_conversations, profile_activity_stats, reindex_profile_chats, save_memory,
