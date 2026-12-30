@@ -126,8 +126,9 @@ fn main() -> Result<()> {
                         .unwrap_or("auto")
                         .to_string()
                 };
+                let eff_proxy = cfg.effective_proxy(p);
                 let proxy_col =
-                    mask_proxy_str(p.proxy.as_deref()).unwrap_or_else(|| "-".to_string());
+                    mask_proxy_str(eff_proxy.as_deref()).unwrap_or_else(|| "-".to_string());
                 println!(
                     "{:<14} {:<5} {:<9} {:<18} {:<26} {}",
                     p.name,
@@ -147,7 +148,8 @@ fn main() -> Result<()> {
                 .find(|p| p.name == name)
                 .ok_or_else(|| anyhow::anyhow!("Профиль '{name}' не найден"))?;
 
-            let bridge = start_proxy_bridge(profile.proxy.as_deref())?;
+            let eff_proxy = cfg.effective_proxy(profile);
+            let bridge = start_proxy_bridge(eff_proxy.as_deref())?;
             let local_proxy = bridge.as_ref().map(ProxyBridge::local_url);
 
             let inst = launch_detached_with_proxy(&cfg, &name, project, local_proxy.as_deref())?;
@@ -191,7 +193,8 @@ fn main() -> Result<()> {
                 return Ok(());
             }
 
-            let bridge = start_proxy_bridge(profile.proxy.as_deref())?;
+            let eff_proxy = cfg.effective_proxy(profile);
+            let bridge = start_proxy_bridge(eff_proxy.as_deref())?;
             let local_proxy = bridge.as_ref().map(ProxyBridge::local_url);
             let chrome_data = cfg.profiles_root.join(&profile.name).join("chrome-data");
             let isolated_dir = local_proxy.as_ref().map(|_| chrome_data.as_path());
@@ -235,9 +238,9 @@ fn main() -> Result<()> {
                 .ok()
                 .and_then(|cfg| {
                     cfg.profiles
-                        .into_iter()
+                        .iter()
                         .find(|p| p.name == target)
-                        .and_then(|p| p.proxy)
+                        .and_then(|p| cfg.effective_proxy(p))
                 })
                 .unwrap_or(target);
 

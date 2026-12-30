@@ -4,8 +4,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 type LaunchMode = "ide" | "app";
-type UiLayout = "grid" | "sidebar" | "table";
-type SidebarSection = "profiles" | "logs";
+type V3Section =
+  | "workspaces"
+  | "engines"
+  | "proxies"
+  | "memory"
+  | "store"
+  | "activity"
+  | "settings";
+type EnginesViewMode = "grid" | "table";
 type ProfileSort = "running" | "name" | "order";
 type AntidetectProvider =
   | "mostlogin"
@@ -17,6 +24,22 @@ type AntidetectProvider =
   | "undetectable"
   | "linkensphere"
   | "multilogin";
+
+interface ProxyPoolItem {
+  id: string;
+  name: string;
+  url: string;
+  masked: string;
+  note: string | null;
+}
+
+interface WorkspaceEntry {
+  id: string;
+  name: string;
+  path: string;
+  memory_scope: string;
+  note: string | null;
+}
 
 const ANTIDETECT_PROVIDERS: {
   id: AntidetectProvider;
@@ -53,6 +76,8 @@ interface ProfileStatus {
   antidetect_provider: AntidetectProvider | null;
   mostlogin_profile_id: string | null;
   proxy: string | null;
+  manual_proxy: string | null;
+  proxy_id: string | null;
   proxy_display: string | null;
   tags: string[];
   conversations_count: number;
@@ -198,11 +223,42 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("2.7.0");
-  const [uiLayout, setUiLayout] = useState<UiLayout>(() => {
-    const saved = localStorage.getItem("antipod_ui_layout");
-    return saved === "sidebar" || saved === "table" ? saved : "grid";
+  const [appVersion, setAppVersion] = useState("3.0.0");
+  const [v3Section, setV3Section] = useState<V3Section>(() => {
+    const saved = localStorage.getItem("antipod_v3_section");
+    if (
+      saved === "workspaces" ||
+      saved === "engines" ||
+      saved === "proxies" ||
+      saved === "memory" ||
+      saved === "store" ||
+      saved === "activity" ||
+      saved === "settings"
+    ) {
+      return saved;
+    }
+    return "engines";
   });
+  const [enginesView, setEnginesView] = useState<EnginesViewMode>(() => {
+    const saved = localStorage.getItem("antipod_engines_view");
+    return saved === "table" ? "table" : "grid";
+  });
+  const [showCmdPalette, setShowCmdPalette] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState("");
+  const [proxyPool, setProxyPool] = useState<ProxyPoolItem[]>([]);
+  const [proxyPoolStatuses, setProxyPoolStatuses] = useState<
+    Record<string, ProxyStatusBadge>
+  >({});
+  const [editingPoolId, setEditingPoolId] = useState<string | null>(null);
+  const [poolName, setPoolName] = useState("");
+  const [poolUrl, setPoolUrl] = useState("");
+  const [poolNote, setPoolNote] = useState("");
+  const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
+  const [editingWsId, setEditingWsId] = useState<string | null>(null);
+  const [wsName, setWsName] = useState("");
+  const [wsPath, setWsPath] = useState("");
+  const [wsScope, setWsScope] = useState("global");
+  const [wsNote, setWsNote] = useState("");
   const [profileSort, setProfileSort] = useState<ProfileSort>(() => {
     const saved = localStorage.getItem("antipod_profile_sort");
     return saved === "name" || saved === "order" ? saved : "running";
@@ -215,18 +271,13 @@ export default function App() {
   const manualStopRef = useRef<Set<string>>(new Set());
   const [selfUpdating, setSelfUpdating] = useState(false);
   const [openMenuFor, setOpenMenuFor] = useState<string | null>(null);
-  const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [showAntidetectModal, setShowAntidetectModal] = useState(false);
-  const [sidebarSection, setSidebarSection] =
-    useState<SidebarSection>("profiles");
   const [profileFilter, setProfileFilter] = useState("");
   const [showSystemImport, setShowSystemImport] = useState(false);
   const [sysImportName, setSysImportName] = useState("main");
   const [sysImportMode, setSysImportMode] = useState<LaunchMode>("ide");
 
-  const [showMemoryPanel, setShowMemoryPanel] = useState(false);
-  const [memoryTab, setMemoryTab] = useState<"search" | "cards" | "settings">("search");
+  const [memoryTab, setMemoryTab] = useState<"search" | "cards">("search");
   const [chatQuery, setChatQuery] = useState("");
   const [chatHits, setChatHits] = useState<ChatSearchHit[]>([]);
   const [memoryCards, setMemoryCards] = useState<MemoryCard[]>([]);
@@ -259,7 +310,6 @@ export default function App() {
     Record<string, ProxyStatusBadge>
   >({});
   const [logs, setLogs] = useState<string[]>([]);
-  const [showLogs, setShowLogs] = useState(false);
 
   const [newName, setNewName] = useState("");
   const [newMode, setNewMode] = useState<LaunchMode>("ide");
@@ -271,6 +321,8 @@ export default function App() {
     "" | AntidetectProvider
   >("");
   const [newMostLoginId, setNewMostLoginId] = useState("");
+  const [newProxyMode, setNewProxyMode] = useState<"pool" | "manual">("manual");
+  const [newProxyId, setNewProxyId] = useState("");
   const [newProxy, setNewProxy] = useState("");
   const [newTags, setNewTags] = useState("");
   const [editingOriginalName, setEditingOriginalName] = useState<string | null>(
@@ -295,13 +347,18 @@ export default function App() {
 
   async function refresh() {
     try {
-      const [list, auto, intercept, notice, logList] = await Promise.all([
-        invoke<ProfileStatus[]>("list_profiles"),
-        invoke<boolean>("get_autostart"),
-        invoke<boolean>("get_intercept_oauth"),
-        invoke<string | null>("poll_oauth_notice"),
-        invoke<string[]>("get_logs"),
-      ]);
+      const [list, auto, intercept, notice, logList, poolList, wsList] =
+        await Promise.all([
+          invoke<ProfileStatus[]>("list_profiles"),
+          invoke<boolean>("get_autostart"),
+          invoke<boolean>("get_intercept_oauth"),
+          invoke<string | null>("poll_oauth_notice"),
+          invoke<string[]>("get_logs"),
+          invoke<ProxyPoolItem[]>("list_proxy_pool"),
+          invoke<WorkspaceEntry[]>("list_workspaces"),
+        ]);
+      setProxyPool(poolList);
+      setWorkspaces(wsList);
       for (const p of list) {
         const wasRunning = prevRunningRef.current[p.name];
         const isRunning = p.pid !== null;
@@ -634,7 +691,9 @@ export default function App() {
     setNewBrowserPath(p.browser_path ?? "");
     setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
-    setNewProxy(p.proxy ?? "");
+    setNewProxyMode(p.proxy_id ? "pool" : "manual");
+    setNewProxyId(p.proxy_id ?? "");
+    setNewProxy(p.manual_proxy ?? p.proxy ?? "");
     setNewTags((p.tags ?? []).join(", "));
     setShowProfileModal(true);
     setStatusMsg(
@@ -652,7 +711,9 @@ export default function App() {
     setNewBrowserPath(p.browser_path ?? "");
     setNewProfileProvider(p.antidetect_provider ?? "");
     setNewMostLoginId(p.mostlogin_profile_id ?? "");
-    setNewProxy(p.proxy ?? "");
+    setNewProxyMode(p.proxy_id ? "pool" : "manual");
+    setNewProxyId(p.proxy_id ?? "");
+    setNewProxy(p.manual_proxy ?? (!p.proxy_id ? p.proxy ?? "" : ""));
     setNewTags((p.tags ?? []).join(", "));
     setShowProfileModal(true);
     setStatusMsg(`Редактирование профиля "${p.name}"`);
@@ -664,9 +725,166 @@ export default function App() {
     setNewBrowserPath("");
     setNewProfileProvider("");
     setNewMostLoginId("");
+    setNewProxyMode(proxyPool.length > 0 ? "pool" : "manual");
+    setNewProxyId("");
     setNewProxy("");
     setNewTags("");
     setShowProfileModal(true);
+  }
+
+  function handleSelectSection(next: V3Section) {
+    setV3Section(next);
+    localStorage.setItem("antipod_v3_section", next);
+    if (next === "memory") {
+      void (async () => {
+        try {
+          const [cards, hits] = await Promise.all([
+            invoke<MemoryCard[]>("list_memory_cards", { limit: 50 }),
+            invoke<ChatSearchHit[]>("search_memory_chats", {
+              query: chatQuery,
+              limit: 25,
+            }),
+          ]);
+          setMemoryCards(cards);
+          setChatHits(hits);
+        } catch {
+          // ignore
+        }
+      })();
+    }
+  }
+
+  function handleEnginesViewChange(next: EnginesViewMode) {
+    setEnginesView(next);
+    localStorage.setItem("antipod_engines_view", next);
+  }
+
+  async function handleSaveProxyPool(e: FormEvent) {
+    e.preventDefault();
+    if (!poolName.trim() || !poolUrl.trim()) return;
+    setBusy(true);
+    try {
+      const updated = await invoke<ProxyPoolItem[]>("save_proxy_pool_entry", {
+        input: {
+          id: editingPoolId,
+          name: poolName.trim(),
+          url: poolUrl.trim(),
+          note: poolNote.trim() || null,
+        },
+      });
+      setProxyPool(updated);
+      setEditingPoolId(null);
+      setPoolName("");
+      setPoolUrl("");
+      setPoolNote("");
+      setStatusMsg("Прокси сохранён в пул");
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка сохранения прокси: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteProxyPool(id: string) {
+    setBusy(true);
+    try {
+      const updated = await invoke<ProxyPoolItem[]>("delete_proxy_pool_entry", {
+        id,
+      });
+      setProxyPool(updated);
+      setStatusMsg("Прокси удалён из пула");
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка удаления прокси: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTestPoolEntry(item: ProxyPoolItem) {
+    setTestingKey(`pool:${item.id}`);
+    try {
+      const res = await invoke<ProxyTestResult>("test_proxy_connection", {
+        proxy: item.url,
+      });
+      const cityPart = res.city ? `, ${res.city}` : "";
+      setProxyPoolStatuses((prev) => ({
+        ...prev,
+        [item.id]: {
+          ok: true,
+          text: `${res.ip} · ${res.country_code}${cityPart} · ${res.latency_ms} мс`,
+        },
+      }));
+    } catch (err) {
+      setProxyPoolStatuses((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, text: String(err) },
+      }));
+    } finally {
+      setTestingKey(null);
+    }
+  }
+
+  async function handleTestAllPoolEntries() {
+    for (const item of proxyPool) {
+      await handleTestPoolEntry(item);
+    }
+  }
+
+  async function handleSaveWorkspace(e: FormEvent) {
+    e.preventDefault();
+    if (!wsName.trim() || !wsPath.trim()) return;
+    setBusy(true);
+    try {
+      const updated = await invoke<WorkspaceEntry[]>("save_workspace", {
+        input: {
+          id: editingWsId,
+          name: wsName.trim(),
+          path: wsPath.trim(),
+          memory_scope: wsScope.trim() || "global",
+          note: wsNote.trim() || null,
+        },
+      });
+      setWorkspaces(updated);
+      setEditingWsId(null);
+      setWsName("");
+      setWsPath("");
+      setWsScope("global");
+      setWsNote("");
+      setStatusMsg("Проект сохранён");
+    } catch (err) {
+      setStatusMsg(`Ошибка сохранения проекта: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteWorkspace(id: string) {
+    setBusy(true);
+    try {
+      const updated = await invoke<WorkspaceEntry[]>("delete_workspace", {
+        id,
+      });
+      setWorkspaces(updated);
+      setStatusMsg("Проект удалён из списка (файлы на диске не затронуты)");
+    } catch (err) {
+      setStatusMsg(`Ошибка удаления проекта: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handlePickWorkspaceFolder() {
+    const selected = await open({ directory: true, multiple: false });
+    if (typeof selected === "string") {
+      setWsPath(selected);
+      if (!wsName.trim()) {
+        const base = selected.split(/[/\\]/).filter(Boolean).pop() || "Project";
+        setWsName(base);
+        setWsScope(base.toLowerCase());
+      }
+    }
   }
 
   async function handleHideToTray() {
@@ -832,31 +1050,6 @@ export default function App() {
       setStatusMsg(`Ошибка импорта из системы: ${String(err)}`);
     } finally {
       setBusy(false);
-    }
-  }
-
-  function handleLayoutChange(next: UiLayout) {
-    setUiLayout(next);
-    localStorage.setItem("antipod_ui_layout", next);
-  }
-
-  async function handleOpenMemoryPanel() {
-    const next = !showMemoryPanel;
-    setShowMemoryPanel(next);
-    if (next) {
-      try {
-        const [cards, hits] = await Promise.all([
-          invoke<MemoryCard[]>("list_memory_cards", { limit: 50 }),
-          invoke<ChatSearchHit[]>("search_memory_chats", {
-            query: chatQuery,
-            limit: 25,
-          }),
-        ]);
-        setMemoryCards(cards);
-        setChatHits(hits);
-      } catch (err) {
-        setStatusMsg(`Ошибка загрузки памяти: ${String(err)}`);
-      }
     }
   }
 
@@ -1125,7 +1318,8 @@ export default function App() {
           browserPath: newBrowserPath.trim() || null,
           antidetectProvider: newProfileProvider || null,
           mostloginProfileId: newMostLoginId.trim() || null,
-          proxy: newProxy.trim() || null,
+          proxy: newProxyMode === "manual" ? newProxy.trim() || null : null,
+          proxyId: newProxyMode === "pool" ? newProxyId || null : null,
           tags: newTags
             .split(",")
             .map((t) => t.trim())
@@ -1143,6 +1337,7 @@ export default function App() {
       setNewProfileProvider("");
       setNewMostLoginId("");
       setNewProxy("");
+      setNewProxyId("");
       setNewTags("");
       setShowProfileModal(false);
       await refresh();
@@ -1254,6 +1449,21 @@ export default function App() {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setShowCmdPalette(false);
+        setOpenMenuFor(null);
+        setShowProfileModal(false);
+        setShowSystemImport(false);
+        setShowAbout(false);
+        setHandoffData(null);
+        return;
+      }
+      if (e.ctrlKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdQuery("");
+        setShowCmdPalette((prev) => !prev);
+        return;
+      }
       if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return;
       const num = Number(e.key);
       if (num >= 1 && num <= 9) {
@@ -1270,6 +1480,58 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
+
+  const combinedWorkspaces = (() => {
+    const byPath = new Map<
+      string,
+      {
+        id: string | null;
+        name: string;
+        path: string;
+        memory_scope: string;
+        note: string | null;
+        profiles: ProfileStatus[];
+      }
+    >();
+    for (const w of workspaces) {
+      const norm = w.path.trim().toLowerCase();
+      byPath.set(norm, {
+        id: w.id,
+        name: w.name,
+        path: w.path,
+        memory_scope: w.memory_scope,
+        note: w.note,
+        profiles: [],
+      });
+    }
+    for (const p of profiles) {
+      const norm = p.default_project.trim().toLowerCase();
+      const existing = byPath.get(norm);
+      if (existing) {
+        existing.profiles.push(p);
+      } else {
+        const label =
+          p.default_project.split(/[/\\]/).filter(Boolean).pop() ||
+          p.default_project;
+        byPath.set(norm, {
+          id: null,
+          name: label,
+          path: p.default_project,
+          memory_scope: label.toLowerCase(),
+          note: "Автообнаружен из профиля",
+          profiles: [p],
+        });
+      }
+    }
+    return Array.from(byPath.values());
+  })();
+
+  const runningCount = profiles.filter((p) => p.pid !== null).length;
+  const total5hTurns = profiles.reduce((acc, p) => acc + p.recent_turns_5h, 0);
+  const hasProxyIssue =
+    duplicateRunningProxies.size > 0 ||
+    Object.values(proxyStatuses).some((s) => !s.ok) ||
+    Object.values(proxyPoolStatuses).some((s) => !s.ok);
 
   useEffect(() => {
     if (!watchMode) return;
@@ -1476,45 +1738,58 @@ export default function App() {
   }
 
   return (
-    <div className="container">
-      <header className="header">
-        <div>
-          <h1>AntiPod</h1>
-          <p className="subtitle">
-            Изолированные профили Google Antigravity · Активное ОЗУ:{" "}
-            <strong>{totalRamMb} MB</strong>
-          </p>
+    <div className="v3-app">
+      {/* Top Bar */}
+      <header className="v3-topbar">
+        <div className="v3-brand">
+          <h1>AntiPod v3</h1>
+          <span className="v3-ram-pill" title="Суммарное ОЗУ запущенных окон">
+            {totalRamMb} MB
+          </span>
         </div>
-        <div className="header-actions">
-          <label
-            className="toggle"
-            title="Перехватывать OAuth-ссылки из Antigravity IDE в буфер обмена и MostLogin"
-          >
-            <input
-              type="checkbox"
-              checked={interceptOauth}
-              onChange={handleToggleInterceptOauth}
-            />
-            <span>Перехват OAuth</span>
-          </label>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={autostart}
-              onChange={handleToggleAutostart}
-            />
-            <span>Автозапуск</span>
-          </label>
-          <select
-            className="layout-select"
-            value={uiLayout}
-            onChange={(e) => handleLayoutChange(e.target.value as UiLayout)}
-            title="Переключить вид главного окна"
-          >
-            <option value="grid">Вид: Сетка</option>
-            <option value="sidebar">Вид: Сайдбар</option>
-            <option value="table">Вид: Таблица</option>
-          </select>
+
+        <button
+          type="button"
+          className="v3-cmd-trigger"
+          onClick={() => {
+            setCmdQuery("");
+            setShowCmdPalette(true);
+          }}
+          title="Быстрый поиск по профилям, проектам, прокси и командам (Ctrl+K)"
+        >
+          <span>Поиск по проектам, профилям, памяти...</span>
+          <span className="v3-kbd">Ctrl+K</span>
+        </button>
+
+        <div className="v3-topbar-right">
+          {updateInfo?.hasUpdate ? (
+            <button
+              type="button"
+              className="v3-health-pill info"
+              onClick={() => setShowAbout(true)}
+              title="Нажмите, чтобы обновить AntiPod в 1 клик"
+            >
+              ● Обновление v{updateInfo.latest}
+            </button>
+          ) : hasProxyIssue ? (
+            <button
+              type="button"
+              className="v3-health-pill warn"
+              onClick={() => handleSelectSection("proxies")}
+              title="Обнаружен общий прокси у запущенных профилей или ошибка проверки"
+            >
+              ● Проверьте прокси
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="v3-health-pill ok"
+              onClick={() => handleSelectSection("engines")}
+              title="Все сервисы и прокси в норме"
+            >
+              ● ОК · {runningCount} актив.
+            </button>
+          )}
           <button
             type="button"
             className="btn-ghost"
@@ -1523,250 +1798,310 @@ export default function App() {
           >
             В трей
           </button>
-          <button onClick={handleOpenReleases} disabled={busy}>
-            Релизы
-          </button>
           <button
             type="button"
             className="btn-info"
             onClick={() => setShowAbout(true)}
-            title="О программе"
+            title="О программе и обновления"
           >
             ⓘ
           </button>
         </div>
       </header>
 
-      {statusMsg && <div className="status">{statusMsg}</div>}
+      <div className="v3-body">
+        {/* Left Compact Navigation Rail */}
+        <aside className="v3-rail">
+          <div className="v3-nav-group">
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "workspaces" ? "active" : ""}`}
+              onClick={() => handleSelectSection("workspaces")}
+              title="Рабочие папки проектов, привязанные аккаунты и память"
+            >
+              <span>Проекты</span>
+              <span className="v3-nav-count">{combinedWorkspaces.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "engines" ? "active" : ""}`}
+              onClick={() => handleSelectSection("engines")}
+              title="Аккаунты и движки (Antigravity, прокси, теги)"
+            >
+              <span>Исполнители</span>
+              <span className="v3-nav-count">{profiles.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "proxies" ? "active" : ""}`}
+              onClick={() => handleSelectSection("proxies")}
+              title="Общий пул прокси: добавление, проверка и привязка к профилям"
+            >
+              <span>Прокси</span>
+              <span className="v3-nav-count">{proxyPool.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "memory" ? "active" : ""}`}
+              onClick={() => handleSelectSection("memory")}
+              title="SQLite FTS5 поиск по чатам, карточки antipod-memory и Эстафета"
+            >
+              <span>Память</span>
+              <span className="v3-nav-count">{memoryCards.length}</span>
+            </button>
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "store" ? "active" : ""}`}
+              onClick={() => handleSelectSection("store")}
+              title="Каталог скиллов (SKILL.md) и MCP-серверов"
+            >
+              <span>Store</span>
+              <span className="v3-nav-count">v3</span>
+            </button>
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "activity" ? "active" : ""}`}
+              onClick={() => handleSelectSection("activity")}
+              title="Статистика 5ч активности и журнал событий"
+            >
+              <span>Активность</span>
+              <span className="v3-nav-count">{logs.length}</span>
+            </button>
+          </div>
 
-      <div className="toolbar">
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={handleOpenNewProfileModal}
-          disabled={busy}
-          title="Создать новый изолированный профиль Antigravity"
-        >
-          + Профиль
-        </button>
-        <button
-          type="button"
-          onClick={handleLaunchAll}
-          disabled={busy}
-          title="Запустить все остановленные профили"
-        >
-          Запустить все
-        </button>
-        <button
-          type="button"
-          onClick={handleStopAll}
-          disabled={busy}
-          title="Остановить все запущенные окна Antigravity"
-        >
-          Остановить все
-        </button>
-        <button
-          type="button"
-          className={showMemoryPanel ? "btn-primary" : ""}
-          onClick={handleOpenMemoryPanel}
-          title="Общая память профилей, поиск по чатам и русификация IDE"
-        >
-          Память и русификация
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowAntidetectModal(true)}
-          disabled={busy}
-          title="Подключение локального API антидетект-браузера (MostLogin, AdsPower, Dolphin и др.)"
-        >
-          Антидетект API
-        </button>
-        <div className="menu-wrap">
-          <button
-            type="button"
-            onClick={() => setShowToolsMenu((prev) => !prev)}
-            disabled={busy}
-            title="Дополнительные инструменты, обновления, бэкап и импорт"
-          >
-            Инструменты ▾
-          </button>
-          {showToolsMenu && (
+          <div className="v3-nav-group">
+            <button
+              type="button"
+              className={`v3-nav-item ${v3Section === "settings" ? "active" : ""}`}
+              onClick={() => handleSelectSection("settings")}
+              title="RU-патч, Антидетект API, Автообновление Antigravity, Бэкап"
+            >
+              <span>Настройки</span>
+              <span className="v3-nav-count">⚙</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Workspace Area */}
+        <main className="v3-main">
+          {statusMsg && <div className="status">{statusMsg}</div>}
+
+          {/* 1. WORKSPACES SECTION */}
+          {v3Section === "workspaces" && (
             <>
-              <div
-                className="menu-backdrop"
-                onClick={() => setShowToolsMenu(false)}
-              />
-              <div className="menu-dropdown">
-                <div
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: "#94a3b8",
-                    padding: "4px 10px 6px",
-                    borderBottom: "1px solid #232c3d",
-                    marginBottom: 4,
-                  }}
-                >
-                  Инструменты AntiPod
+              <div className="v3-section-head">
+                <div>
+                  <h2>Проекты (Workspaces)</h2>
+                  <p className="v3-section-sub">
+                    Рабочие папки, области памяти <code>antipod-memory</code> и
+                    привязанные исполнители
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    void handleTestAllProxies();
-                  }}
-                  disabled={testingKey !== null}
-                  title="Проверить подключение всех настроенных прокси"
-                >
-                  Тест всех прокси
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    void handlePrepareAntigravityUpdate();
-                  }}
-                  title="Закрыть все окна Antigravity, откатить патч RU и запустить установщик обновления"
-                >
-                  Обновить Antigravity (1 клик)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    setShowSystemImport(true);
-                  }}
-                  title="Перенести основной аккаунт Antigravity из системы в AntiPod"
-                >
-                  Импорт из системы
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    void handleExportBackup();
-                  }}
-                  title="Сохранить резервную копию profiles.toml и базы памяти в выбранную папку"
-                >
-                  Бэкап (профили + память)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    void handleExportConfig();
-                  }}
-                  title="Экспортировать только profiles.toml"
-                >
-                  Экспорт конфига
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    void handleImportConfig();
-                  }}
-                  title="Импортировать профили из profiles.toml"
-                >
-                  Импорт конфига
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    handleToggleWatchMode();
-                  }}
-                  title="Автоматически проверять прокси у запущенных профилей и уведомлять о сбоях"
-                >
-                  {watchMode
-                    ? "✓ Мониторинг прокси/сбоев: Вкл"
-                    : "Мониторинг прокси/сбоев: Выкл"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    void handleCheckUpdates();
-                  }}
-                  disabled={checkingUpdate}
-                  title="Проверить наличие новой версии AntiPod на GitHub"
-                >
-                  {checkingUpdate ? "Проверка обновлений..." : "Обновления AntiPod"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    setShowLogs((prev) => !prev);
-                  }}
-                  title="Показать или скрыть журнал событий"
-                >
-                  {showLogs ? `Скрыть журнал (${logs.length})` : `Журнал событий (${logs.length})`}
-                </button>
               </div>
+
+              <form className="panel-box" onSubmit={handleSaveWorkspace}>
+                <h3>
+                  {editingWsId
+                    ? "Редактировать проект"
+                    : "+ Закрепить проект"}
+                </h3>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={wsName}
+                    onChange={(e) => setWsName(e.target.value)}
+                    placeholder="Название проекта (напр. AntiPod)"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={wsScope}
+                    onChange={(e) => setWsScope(e.target.value)}
+                    placeholder="Область памяти (scope)"
+                  />
+                  <input
+                    type="text"
+                    value={wsNote}
+                    onChange={(e) => setWsNote(e.target.value)}
+                    placeholder="Заметка (опц.)"
+                  />
+                </div>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={wsPath}
+                    onChange={(e) => setWsPath(e.target.value)}
+                    placeholder="Путь к папке на диске"
+                    required
+                  />
+                  <button type="button" onClick={handlePickWorkspaceFolder}>
+                    Выбрать папку
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={busy}>
+                    {editingWsId ? "Обновить" : "Сохранить проект"}
+                  </button>
+                  {editingWsId && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        setEditingWsId(null);
+                        setWsName("");
+                        setWsPath("");
+                        setWsScope("global");
+                        setWsNote("");
+                      }}
+                    >
+                      Отмена
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              <section className="grid">
+                {combinedWorkspaces.map((ws) => (
+                  <div className="card" key={ws.path}>
+                    <div className="card-head">
+                      <div className="card-title">
+                        <strong>{ws.name}</strong>
+                        <span className="badge">scope: {ws.memory_scope}</span>
+                      </div>
+                      <span className="pill stopped">
+                        Профилей: {ws.profiles.length}
+                      </span>
+                    </div>
+                    <div className="card-meta">
+                      <div className="card-path" title={ws.path}>
+                        {ws.path}
+                      </div>
+                      {ws.note && <div className="card-sub">{ws.note}</div>}
+                    </div>
+                    <div className="card-actions">
+                      {ws.profiles.map((prof) => (
+                        <button
+                          key={prof.name}
+                          type="button"
+                          className={
+                            prof.pid !== null ? "btn-primary" : undefined
+                          }
+                          onClick={() =>
+                            prof.pid !== null
+                              ? handleFocus(prof.name)
+                              : handleLaunch(prof.name)
+                          }
+                          title={
+                            prof.pid !== null
+                              ? `Фокус на ${prof.name}`
+                              : `Запустить ${prof.name}`
+                          }
+                        >
+                          {prof.pid !== null
+                            ? `Фокус: ${prof.name}`
+                            : `Запуск: ${prof.name}`}
+                        </button>
+                      ))}
+                      {ws.id && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => {
+                              setEditingWsId(ws.id);
+                              setWsName(ws.name);
+                              setWsPath(ws.path);
+                              setWsScope(ws.memory_scope);
+                              setWsNote(ws.note ?? "");
+                            }}
+                          >
+                            Изм.
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => handleDeleteWorkspace(ws.id!)}
+                          >
+                            ×
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </section>
             </>
           )}
-        </div>
-      </div>
 
-      <div className={uiLayout === "sidebar" ? "sidebar-shell" : ""}>
-        {uiLayout === "sidebar" && (
-          <aside className="sidebar-nav">
-            <button
-              type="button"
-              className={`sidebar-btn ${sidebarSection === "profiles" ? "active" : ""}`}
-              onClick={() => setSidebarSection("profiles")}
-            >
-              Профили ({profiles.length})
-            </button>
-            <button
-              type="button"
-              className="sidebar-btn"
-              onClick={handleOpenMemoryPanel}
-            >
-              Память и русификация
-            </button>
-            <button
-              type="button"
-              className="sidebar-btn"
-              onClick={() => setShowAntidetectModal(true)}
-            >
-              Антидетекты (API)
-            </button>
-            <button
-              type="button"
-              className="sidebar-btn"
-              onClick={handleOpenNewProfileModal}
-            >
-              + Добавить профиль
-            </button>
-            <button
-              type="button"
-              className={`sidebar-btn ${sidebarSection === "logs" ? "active" : ""}`}
-              onClick={() => setSidebarSection("logs")}
-            >
-              Журнал ({logs.length})
-            </button>
-          </aside>
-        )}
-
-        <div className={uiLayout === "sidebar" ? "sidebar-main" : ""}>
-          {(uiLayout !== "sidebar" || sidebarSection === "profiles") && (
+          {/* 2. ENGINES / PROFILES SECTION */}
+          {v3Section === "engines" && (
             <>
-              <div className="form-row" style={{ marginBottom: 12 }}>
+              <div className="v3-section-head">
+                <div>
+                  <h2>Исполнители ({profiles.length})</h2>
+                  <p className="v3-section-sub">
+                    Изолированные профили Antigravity · Запущено: {runningCount}{" "}
+                    · Ctrl+1..9 быстрый фокус
+                  </p>
+                </div>
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={handleOpenNewProfileModal}
+                    disabled={busy}
+                    title="Создать новый изолированный профиль"
+                  >
+                    + Профиль
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLaunchAll}
+                    disabled={busy}
+                    title="Запустить все остановленные профили"
+                  >
+                    Запустить все
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStopAll}
+                    disabled={busy}
+                    title="Остановить все активные окна"
+                  >
+                    Остановить все
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTestAllProxies}
+                    disabled={busy || testingKey !== null}
+                    title="Проверить прокси всех профилей"
+                  >
+                    Тест прокси
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleEnginesViewChange(
+                        enginesView === "grid" ? "table" : "grid"
+                      )
+                    }
+                    title="Переключить между карточками и таблицей"
+                  >
+                    {enginesView === "grid" ? "Таблица" : "Карточки"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="form-row">
                 <input
                   type="text"
                   value={profileFilter}
                   onChange={(e) => setProfileFilter(e.target.value)}
-                  placeholder="Быстрый поиск по имени, папке или прокси..."
-                  title="Фильтрация списка профилей в реальном времени"
+                  placeholder="Поиск по имени, тегу, папке или прокси..."
                 />
                 <select
                   value={profileSort}
                   onChange={(e) =>
                     handleSortChange(e.target.value as ProfileSort)
                   }
-                  title="Сортировка профилей (первые 9 доступны по Ctrl+1..9)"
                   style={{ maxWidth: 210 }}
                 >
                   <option value="running">Сначала запущенные</option>
@@ -1774,6 +2109,7 @@ export default function App() {
                   <option value="order">По порядку в файле</option>
                 </select>
               </div>
+
               {allTags.length > 0 && (
                 <div className="tag-bar">
                   <button
@@ -1798,7 +2134,7 @@ export default function App() {
                 </div>
               )}
 
-              {uiLayout === "table" ? (
+              {enginesView === "table" ? (
                 <div className="profile-table">
                   <div className="profile-table-row head">
                     <span>Профиль</span>
@@ -1861,6 +2197,9 @@ export default function App() {
                       isRunning &&
                       !!p.proxy &&
                       duplicateRunningProxies.has(p.proxy.trim().toLowerCase());
+                    const linkedPool = p.proxy_id
+                      ? proxyPool.find((px) => px.id === p.proxy_id)
+                      : undefined;
                     return (
                       <div className="card" key={p.name}>
                         <div className="card-head">
@@ -1870,7 +2209,7 @@ export default function App() {
                               style={{ backgroundColor: p.titlebar_color }}
                             />
                             <strong>{p.name}</strong>
-                            <span className="badge">{p.mode.toUpperCase()}</span>
+                            <span className="badge">AG · {p.mode.toUpperCase()}</span>
                             {idx < 9 && (
                               <span
                                 className="hotkey-badge"
@@ -1932,7 +2271,8 @@ export default function App() {
                               className="card-sub"
                               title="Локальный мост для Antigravity и Chromium-браузеров"
                             >
-                              Прокси: {p.proxy_display}
+                              Прокси{linkedPool ? ` [${linkedPool.name}]` : ""}:{" "}
+                              {p.proxy_display}
                             </div>
                           )}
                           {proxyBadge && (
@@ -1966,75 +2306,587 @@ export default function App() {
             </>
           )}
 
-      {showAntidetectModal && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowAntidetectModal(false)}
-        >
-          <section
-            className="modal-card"
-            style={{ maxWidth: 680 }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="modal-head">
-              <h2>Антидетект-браузер (Local API)</h2>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setShowAntidetectModal(false)}
-                title="Закрыть"
-              >
-                ×
-              </button>
-            </div>
-            <div className="form-row">
-              <select
-                value={provider}
-                onChange={(e) =>
-                  handleProviderChange(e.target.value as AntidetectProvider)
-                }
-                title="Выберите антидетект-браузер"
-              >
-                {ANTIDETECT_PROVIDERS.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={mlApiUrl}
-                onChange={(e) => setMlApiUrl(e.target.value)}
-                placeholder={providerMeta(provider).defaultUrl}
-              />
-            </div>
-            <div className="form-row" style={{ marginTop: 8 }}>
-              <input
-                type="password"
-                value={mlApiToken}
-                onChange={(e) => setMlApiToken(e.target.value)}
-                placeholder="API-токен (если требуется, например Bearer xxx)"
-              />
-              <button
-                type="button"
-                onClick={handleSaveMostLogin}
-                disabled={mlLoading}
-              >
-                Сохранить API
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleLoadMostLoginProfiles}
-                disabled={mlLoading}
-              >
-                {mlLoading ? "Загрузка..." : "Загрузить профили"}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
+          {/* 3. PROXY POOL SECTION */}
+          {v3Section === "proxies" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>Пул прокси ({proxyPool.length})</h2>
+                  <p className="v3-section-sub">
+                    Добавляйте рабочие прокси сюда — их можно выбрать в выпадающем
+                    списке при создании любого профиля (или ввести вручную)
+                  </p>
+                </div>
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    onClick={handleTestAllPoolEntries}
+                    disabled={busy || testingKey !== null || proxyPool.length === 0}
+                  >
+                    Проверить весь пул
+                  </button>
+                </div>
+              </div>
 
+              <form className="panel-box" onSubmit={handleSaveProxyPool}>
+                <h3>
+                  {editingPoolId
+                    ? "Редактировать прокси в пуле"
+                    : "+ Добавить прокси в пул"}
+                </h3>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={poolName}
+                    onChange={(e) => setPoolName(e.target.value)}
+                    placeholder="Название (напр. US-NewYork-1)"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={poolUrl}
+                    onChange={(e) => setPoolUrl(e.target.value)}
+                    placeholder="http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={poolNote}
+                    onChange={(e) => setPoolNote(e.target.value)}
+                    placeholder="Заметка (опц., оплачен до...)"
+                  />
+                  <button type="submit" className="btn-primary" disabled={busy}>
+                    {editingPoolId ? "Обновить" : "Добавить"}
+                  </button>
+                  {editingPoolId && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        setEditingPoolId(null);
+                        setPoolName("");
+                        setPoolUrl("");
+                        setPoolNote("");
+                      }}
+                    >
+                      Отмена
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              {proxyPool.length === 0 ? (
+                <div className="panel-box">
+                  <p className="modal-desc" style={{ margin: 0 }}>
+                    Пул пока пуст. Добавьте первый прокси выше — и он сразу появится
+                    в выборе прокси при настройке профилей.
+                  </p>
+                </div>
+              ) : (
+                <section className="grid">
+                  {proxyPool.map((item) => {
+                    const st = proxyPoolStatuses[item.id];
+                    const usedBy = profiles.filter((p) => p.proxy_id === item.id);
+                    return (
+                      <div className="card" key={item.id}>
+                        <div className="card-head">
+                          <div className="card-title">
+                            <strong>{item.name}</strong>
+                          </div>
+                          <span className="pill stopped">
+                            Профилей: {usedBy.length}
+                          </span>
+                        </div>
+                        <div className="card-meta">
+                          <div className="card-sub">{item.masked}</div>
+                          {item.note && <div className="card-path">{item.note}</div>}
+                          {usedBy.length > 0 && (
+                            <div className="card-path">
+                              Используют:{" "}
+                              {usedBy.map((u) => u.name).join(", ")}
+                            </div>
+                          )}
+                          {st && (
+                            <div
+                              className={
+                                st.ok ? "proxy-badge ok" : "proxy-badge err"
+                              }
+                            >
+                              {st.ok ? `✓ ${st.text}` : `✕ ${st.text}`}
+                            </div>
+                          )}
+                        </div>
+                        <div className="card-actions">
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => handleTestPoolEntry(item)}
+                            disabled={testingKey !== null}
+                          >
+                            {testingKey === `pool:${item.id}`
+                              ? "Проверка..."
+                              : "Тест"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPoolId(item.id);
+                              setPoolName(item.name);
+                              setPoolUrl(item.url);
+                              setPoolNote(item.note ?? "");
+                            }}
+                          >
+                            Изм.
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => handleDeleteProxyPool(item.id)}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+            </>
+          )}
+
+          {/* 4. MEMORY & HANDOFF SECTION */}
+          {v3Section === "memory" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>Память и Эстафета</h2>
+                  <p className="v3-section-sub">
+                    Общая база знаний <code>antipod-memory</code> (SQLite FTS5) и
+                    перенос веток между аккаунтами
+                  </p>
+                </div>
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    className={memoryTab === "search" ? "btn-primary" : ""}
+                    onClick={() => setMemoryTab("search")}
+                  >
+                    Поиск по чатам
+                  </button>
+                  <button
+                    type="button"
+                    className={memoryTab === "cards" ? "btn-primary" : ""}
+                    onClick={() => setMemoryTab("cards")}
+                  >
+                    Карточки памяти ({memoryCards.length})
+                  </button>
+                </div>
+              </div>
+
+              {memoryTab === "search" && (
+                <div className="panel-box">
+                  <form className="form-row" onSubmit={handleSearchChats}>
+                    <input
+                      type="text"
+                      value={chatQuery}
+                      onChange={(e) => setChatQuery(e.target.value)}
+                      placeholder="Поиск по артефактам и задачам всех профилей (SQLite FTS5)..."
+                    />
+                    <button type="submit" className="btn-primary">
+                      Искать
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleReindexChats}
+                      disabled={busy}
+                    >
+                      Обновить индекс
+                    </button>
+                  </form>
+                  <div className="log-list">
+                    {chatHits.length === 0 ? (
+                      <div>
+                        Ничего не найдено. Нажмите «Обновить индекс» для
+                        сканирования всех профилей.
+                      </div>
+                    ) : (
+                      chatHits.map((hit, idx) => {
+                        const prof = profiles.find(
+                          (p) => p.name === hit.profile_name
+                        );
+                        return (
+                          <div key={idx} className="search-hit">
+                            <div>
+                              <strong>[{hit.profile_name}]</strong> {hit.title}
+                            </div>
+                            <div className="card-path">{hit.snippet}</div>
+                            <div className="card-actions" style={{ marginTop: 4 }}>
+                              {prof && prof.pid !== null ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleFocus(hit.profile_name)}
+                                >
+                                  Фокус на {hit.profile_name}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleLaunch(hit.profile_name)}
+                                >
+                                  Запустить {hit.profile_name}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                onClick={() => handleOpenHandoff(hit.profile_name)}
+                              >
+                                Эстафета
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {memoryTab === "cards" && (
+                <div className="panel-box">
+                  <form onSubmit={handleSaveMemoryCard}>
+                    <div className="form-row">
+                      <input
+                        type="text"
+                        value={memTitle}
+                        onChange={(e) => setMemTitle(e.target.value)}
+                        placeholder="Заголовок правила/решения"
+                        required
+                      />
+                      <input
+                        type="text"
+                        value={memScope}
+                        onChange={(e) => setMemScope(e.target.value)}
+                        placeholder="Область (global или имя проекта)"
+                      />
+                      <input
+                        type="text"
+                        value={memTags}
+                        onChange={(e) => setMemTags(e.target.value)}
+                        placeholder="Теги (через запятую)"
+                      />
+                    </div>
+                    <div className="form-row" style={{ marginTop: 8 }}>
+                      <input
+                        type="text"
+                        value={memContent}
+                        onChange={(e) => setMemContent(e.target.value)}
+                        placeholder="Суть решения или правила для всех аккаунтов..."
+                        required
+                      />
+                      <button type="submit" className="btn-primary">
+                        Добавить карточку
+                      </button>
+                    </div>
+                  </form>
+                  <div className="log-list">
+                    {memoryCards.length === 0 ? (
+                      <div>Карточек памяти пока нет.</div>
+                    ) : (
+                      memoryCards.map((card) => (
+                        <div key={card.id} className="search-hit">
+                          <div>
+                            <strong>
+                              #{card.id} [{card.scope}] {card.title}
+                            </strong>{" "}
+                            <span className="card-path">
+                              (источник: {card.source_profile})
+                            </span>
+                          </div>
+                          <div>{card.content}</div>
+                          <div className="card-actions" style={{ marginTop: 4 }}>
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick={() => handleDeleteMemoryCard(card.id)}
+                            >
+                              Удалить
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* 5. STORE PREVIEW (STAGE 3) */}
+          {v3Section === "store" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>AntiPod Store</h2>
+                  <p className="v3-section-sub">
+                    Единый каталог навыков (<code>SKILL.md</code>) и MCP-серверов
+                    с общим кэшем — запланирован на Этап 3
+                  </p>
+                </div>
+              </div>
+              <div className="panel-box">
+                <h3>Что появится на Этапе 3</h3>
+                <p className="modal-desc" style={{ marginBottom: 4 }}>
+                  Установка проверенных скиллов и MCP в 1 клик (по профилю, по
+                  тегу или глобально) с показом требуемых прав (<code>Файлы</code>,{" "}
+                  <code>Сеть</code>, <code>Терминал</code>, <code>API-ключ</code>) и
+                  автообновлением.
+                </p>
+                <div className="card-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => handleSelectSection("settings")}
+                  >
+                    Настроить встроенный MCP-сервер сейчас
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 6. ACTIVITY & LOGS SECTION */}
+          {v3Section === "activity" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>Активность и журнал событий</h2>
+                  <p className="v3-section-sub">
+                    Активно окон: {runningCount} · ОЗУ: {totalRamMb} MB · Шагов за
+                    5 часов: {total5hTurns}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={handleClearLogs}
+                >
+                  Очистить журнал
+                </button>
+              </div>
+              <div className="panel-box">
+                <div className="log-list">
+                  {logs.length === 0 ? (
+                    <div>Событий пока нет.</div>
+                  ) : (
+                    logs.map((line, idx) => <div key={idx}>{line}</div>)
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 7. SETTINGS SECTION */}
+          {v3Section === "settings" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>Настройки AntiPod v3</h2>
+                  <p className="v3-section-sub">
+                    Локализация IDE, MCP-память, Антидетект API, обновления и бэкап
+                  </p>
+                </div>
+              </div>
+
+              <div className="panel-box">
+                <h3>Локализация Antigravity IDE и MCP-память</h3>
+                <div className="form-row">
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={enableMcpMemory}
+                      onChange={(e) => setEnableMcpMemory(e.target.checked)}
+                    />
+                    <span>
+                      Встроенный MCP <code>antipod-memory</code> во всех профилях
+                    </span>
+                  </label>
+                </div>
+                <div className="form-row">
+                  <input
+                    type="password"
+                    value={geminiApiKey}
+                    onChange={(e) => setGeminiApiKey(e.target.value)}
+                    placeholder="Gemini API Key (опц.) — для сжатия «Эстафеты»"
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => handleSaveAssistantSettings(false)}
+                    disabled={busy}
+                  >
+                    Сохранить настройки
+                  </button>
+                </div>
+                <div className="form-row">
+                  <span className="card-sub">
+                    Патч русификации Antigravity IDE:{" "}
+                    <strong>
+                      {!ruPatchStatus?.supported
+                        ? "Antigravity IDE не найден"
+                        : ruPatchStatus.patched
+                        ? "Применён"
+                        : "Не применён"}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      setEnableRuPatch(true);
+                      void handleSaveAssistantSettings(true, true);
+                    }}
+                    disabled={busy || !ruPatchStatus?.supported}
+                  >
+                    Применить патч RU
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEnableRuPatch(false);
+                      void handleSaveAssistantSettings(true, false);
+                    }}
+                    disabled={busy || !ruPatchStatus?.patched}
+                  >
+                    Откатить патч
+                  </button>
+                </div>
+              </div>
+
+              <div className="panel-box">
+                <h3>Антидетект-браузер (Local API)</h3>
+                <div className="form-row">
+                  <select
+                    value={provider}
+                    onChange={(e) =>
+                      handleProviderChange(e.target.value as AntidetectProvider)
+                    }
+                  >
+                    {ANTIDETECT_PROVIDERS.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={mlApiUrl}
+                    onChange={(e) => setMlApiUrl(e.target.value)}
+                    placeholder={providerMeta(provider).defaultUrl}
+                  />
+                  <input
+                    type="password"
+                    value={mlApiToken}
+                    onChange={(e) => setMlApiToken(e.target.value)}
+                    placeholder="API-токен (если требуется)"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveMostLogin}
+                    disabled={mlLoading}
+                  >
+                    Сохранить API
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={handleLoadMostLoginProfiles}
+                    disabled={mlLoading}
+                  >
+                    {mlLoading ? "Загрузка..." : "Загрузить профили"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="panel-box">
+                <h3>Система, миграция и обновления</h3>
+                <div className="form-row">
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={interceptOauth}
+                      onChange={handleToggleInterceptOauth}
+                    />
+                    <span>Перехват OAuth</span>
+                  </label>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={autostart}
+                      onChange={handleToggleAutostart}
+                    />
+                    <span>Автозапуск с Windows</span>
+                  </label>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={watchMode}
+                      onChange={handleToggleWatchMode}
+                    />
+                    <span>Мониторинг прокси и сбоев</span>
+                  </label>
+                </div>
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    onClick={handlePrepareAntigravityUpdate}
+                    disabled={busy}
+                  >
+                    Обновить Antigravity (1 клик)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSystemImport(true)}
+                    disabled={busy}
+                  >
+                    Импорт из системы
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportBackup}
+                    disabled={busy}
+                  >
+                    Бэкап (профили + память)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportConfig}
+                    disabled={busy}
+                  >
+                    Экспорт конфига
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleImportConfig}
+                    disabled={busy}
+                  >
+                    Импорт конфига
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCheckUpdates}
+                    disabled={checkingUpdate}
+                  >
+                    {checkingUpdate ? "Проверка..." : "Обновления AntiPod"}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* PROFILE ADD/EDIT MODAL */}
       {showProfileModal && (
         <div
           className="modal-backdrop"
@@ -2089,7 +2941,7 @@ export default function App() {
                 title="Цвет заголовка окна"
               />
             </div>
-            <div className="form-row">
+            <div className="form-row" style={{ marginTop: 8 }}>
               <select
                 value={newProfileProvider}
                 onChange={(e) =>
@@ -2097,7 +2949,6 @@ export default function App() {
                     e.target.value as "" | AntidetectProvider
                   )
                 }
-                title="Антидетект-браузер для этого профиля"
               >
                 <option value="">
                   Антидетект: По умолчанию ({providerMeta(provider).label})
@@ -2112,13 +2963,12 @@ export default function App() {
                 type="text"
                 value={newMostLoginId}
                 onChange={(e) => setNewMostLoginId(e.target.value)}
-                placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (опц.) — запускает профиль через Local API`}
+                placeholder={`${providerMeta(newProfileProvider || provider).label} profileId (опц.)`}
               />
               {mlProfiles.length > 0 && (
                 <select
                   value={newMostLoginId}
                   onChange={(e) => setNewMostLoginId(e.target.value)}
-                  title={`Выбрать профиль из загруженного списка ${providerMeta(provider).label}`}
                 >
                   <option value="">
                     -- Выбрать из {providerMeta(provider).label} --
@@ -2130,66 +2980,88 @@ export default function App() {
                   ))}
                 </select>
               )}
-              {newMostLoginId && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setNewMostLoginId("")}
-                  title="Отвязать профиль антидетекта"
-                >
-                  ×
-                </button>
-              )}
             </div>
-            <div className="form-row">
+            <div className="form-row" style={{ marginTop: 8 }}>
               <input
                 type="text"
                 value={newBrowserPath}
                 onChange={(e) => setNewBrowserPath(e.target.value)}
-                placeholder="Браузер по умолчанию (опц.): путь к .exe, если не используется Local API"
+                placeholder="Браузер по умолчанию (опц.): путь к .exe"
               />
               <button type="button" onClick={handlePickBrowser}>
                 Выбрать .exe
               </button>
-              {newBrowserPath && (
-                <button
-                  type="button"
-                  className="btn-ghost"
-                  onClick={() => setNewBrowserPath("")}
-                  title="Сбросить на автопоиск браузера"
-                >
-                  ×
-                </button>
-              )}
             </div>
-            <div className="form-row">
-              <input
-                type="text"
-                value={newProxy}
-                onChange={(e) => setNewProxy(e.target.value)}
-                placeholder="Прокси (опц.): http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
-              />
+            <div className="form-row" style={{ marginTop: 8 }}>
               <button
                 type="button"
-                onClick={() =>
-                  handleTestProxy(newProxy, "form", newName.trim() || "форма")
-                }
-                disabled={!newProxy.trim() || testingKey !== null}
-                title="Проверить прокси до сохранения профиля"
+                className={newProxyMode === "pool" ? "btn-primary" : ""}
+                onClick={() => setNewProxyMode("pool")}
               >
-                {testingKey === "form" ? "Проверка..." : "Тест прокси"}
+                Выбрать из пула ({proxyPool.length})
+              </button>
+              <button
+                type="button"
+                className={newProxyMode === "manual" ? "btn-primary" : ""}
+                onClick={() => setNewProxyMode("manual")}
+              >
+                Ввести вручную
               </button>
             </div>
-            <div className="form-row">
+            {newProxyMode === "pool" ? (
+              <div className="form-row" style={{ marginTop: 8 }}>
+                <select
+                  value={newProxyId}
+                  onChange={(e) => setNewProxyId(e.target.value)}
+                >
+                  <option value="">-- Без прокси из пула --</option>
+                  {proxyPool.map((px) => (
+                    <option key={px.id} value={px.id}>
+                      {px.name} ({px.masked})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sel = proxyPool.find((x) => x.id === newProxyId);
+                    if (sel) {
+                      void handleTestProxy(sel.url, "form", sel.name);
+                    }
+                  }}
+                  disabled={!newProxyId || testingKey !== null}
+                >
+                  {testingKey === "form" ? "Проверка..." : "Тест прокси"}
+                </button>
+              </div>
+            ) : (
+              <div className="form-row" style={{ marginTop: 8 }}>
+                <input
+                  type="text"
+                  value={newProxy}
+                  onChange={(e) => setNewProxy(e.target.value)}
+                  placeholder="http://user:pass@ip:port, socks5://user:pass@ip:port или ip:port:user:pass"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleTestProxy(newProxy, "form", newName.trim() || "форма")
+                  }
+                  disabled={!newProxy.trim() || testingKey !== null}
+                >
+                  {testingKey === "form" ? "Проверка..." : "Тест прокси"}
+                </button>
+              </div>
+            )}
+            <div className="form-row" style={{ marginTop: 8 }}>
               <input
                 type="text"
                 value={newTags}
                 onChange={(e) => setNewTags(e.target.value)}
-                placeholder="Теги / группы через запятую (напр.: YouTube, Работа, Резерв)"
-                title="Теги для быстрой фильтрации профилей на главном экране"
+                placeholder="Теги через запятую (напр.: YouTube, Работа)"
               />
             </div>
-            <div className="form-row">
+            <div className="form-row" style={{ marginTop: 8 }}>
               <input
                 type="text"
                 value={newProject}
@@ -2218,282 +3090,91 @@ export default function App() {
         </div>
       )}
 
-      {showMemoryPanel && (
+      {/* COMMAND PALETTE (Ctrl+K) */}
+      {showCmdPalette && (
         <div
           className="modal-backdrop"
-          onClick={() => setShowMemoryPanel(false)}
+          onClick={() => setShowCmdPalette(false)}
         >
-          <section
-            className="modal-card"
-            style={{ maxWidth: 760 }}
+          <div
+            className="modal-card cmd-card"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="modal-head">
-              <h2>Память, поиск по чатам и русификация IDE</h2>
-              <button
-                type="button"
-                className="btn-ghost"
-                onClick={() => setShowMemoryPanel(false)}
-                title="Закрыть"
-              >
-                ×
-              </button>
-            </div>
-            <div className="card-actions" style={{ marginBottom: 12 }}>
-              <button
-                type="button"
-                className={memoryTab === "search" ? "btn-primary" : ""}
-                onClick={() => setMemoryTab("search")}
-              >
-                Поиск по чатам
-              </button>
-              <button
-                type="button"
-                className={memoryTab === "cards" ? "btn-primary" : ""}
-                onClick={() => setMemoryTab("cards")}
-              >
-                Карточки памяти ({memoryCards.length})
-              </button>
-              <button
-                type="button"
-                className={memoryTab === "settings" ? "btn-primary" : ""}
-                onClick={() => setMemoryTab("settings")}
-              >
-                MCP и Русификация
-              </button>
-            </div>
-
-          {memoryTab === "search" && (
-            <div>
-              <form className="form-row" onSubmit={handleSearchChats}>
-                <input
-                  type="text"
-                  value={chatQuery}
-                  onChange={(e) => setChatQuery(e.target.value)}
-                  placeholder="Поиск по артефактам и задачам всех профилей (SQLite FTS5)..."
-                />
-                <button type="submit" className="btn-primary">
-                  Искать
-                </button>
-                <button
-                  type="button"
-                  onClick={handleReindexChats}
-                  disabled={busy}
-                >
-                  Обновить индекс
-                </button>
-              </form>
-              <div className="log-list" style={{ marginTop: 10 }}>
-                {chatHits.length === 0 ? (
-                  <div>
-                    Ничего не найдено. Нажмите «Обновить индекс» для сканирования
-                    всех профилей.
-                  </div>
-                ) : (
-                  chatHits.map((hit, idx) => {
-                    const prof = profiles.find(
-                      (p) => p.name === hit.profile_name
-                    );
-                    return (
-                      <div key={idx} className="search-hit">
-                        <div>
-                          <strong>[{hit.profile_name}]</strong> {hit.title}
-                        </div>
-                        <div className="card-path">{hit.snippet}</div>
-                        <div className="card-actions" style={{ marginTop: 4 }}>
-                          {prof && prof.pid !== null ? (
-                            <button
-                              type="button"
-                              onClick={() => handleFocus(hit.profile_name)}
-                            >
-                              Фокус на {hit.profile_name}
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleLaunch(hit.profile_name)}
-                            >
-                              Запустить {hit.profile_name}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => handleOpenHandoff(hit.profile_name)}
-                          >
-                            Эстафета
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-          )}
-
-          {memoryTab === "cards" && (
-            <div>
-              <form onSubmit={handleSaveMemoryCard}>
-                <div className="form-row">
-                  <input
-                    type="text"
-                    value={memTitle}
-                    onChange={(e) => setMemTitle(e.target.value)}
-                    placeholder="Заголовок правила/решения"
-                    required
-                  />
-                  <input
-                    type="text"
-                    value={memScope}
-                    onChange={(e) => setMemScope(e.target.value)}
-                    placeholder="Область (global или имя проекта)"
-                  />
-                  <input
-                    type="text"
-                    value={memTags}
-                    onChange={(e) => setMemTags(e.target.value)}
-                    placeholder="Теги (через запятую)"
-                  />
-                </div>
-                <div className="form-row">
-                  <input
-                    type="text"
-                    value={memContent}
-                    onChange={(e) => setMemContent(e.target.value)}
-                    placeholder="Суть решения или правила для всех аккаунтов..."
-                    required
-                  />
-                  <button type="submit" className="btn-primary">
-                    Добавить карточку
+            <input
+              type="text"
+              autoFocus
+              value={cmdQuery}
+              onChange={(e) => setCmdQuery(e.target.value)}
+              placeholder="Введите имя профиля, проекта, прокси или раздела (Esc — закрыть)..."
+              style={{ width: "100%" }}
+            />
+            <div className="cmd-list">
+              {profiles
+                .filter((p) =>
+                  !cmdQuery.trim()
+                    ? true
+                    : p.name
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase()) ||
+                      p.default_project
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase())
+                )
+                .map((p) => (
+                  <button
+                    key={`cmd-p-${p.name}`}
+                    type="button"
+                    className="cmd-item"
+                    onClick={() => {
+                      setShowCmdPalette(false);
+                      if (p.pid !== null) {
+                        void handleFocus(p.name);
+                      } else {
+                        void handleLaunch(p.name);
+                      }
+                    }}
+                  >
+                    <span>
+                      <strong>{p.name}</strong> ·{" "}
+                      <span className="cmd-item-sub">{p.default_project}</span>
+                    </span>
+                    <span className={p.pid !== null ? "pill running" : "pill stopped"}>
+                      {p.pid !== null ? "Фокус" : "Запустить"}
+                    </span>
                   </button>
-                </div>
-              </form>
-              <div className="log-list" style={{ marginTop: 10 }}>
-                {memoryCards.length === 0 ? (
-                  <div>Карточек памяти пока нет.</div>
-                ) : (
-                  memoryCards.map((card) => (
-                    <div key={card.id} className="search-hit">
-                      <div>
-                        <strong>
-                          #{card.id} [{card.scope}] {card.title}
-                        </strong>{" "}
-                        <span className="card-path">
-                          (источник: {card.source_profile})
-                        </span>
-                      </div>
-                      <div>{card.content}</div>
-                      <div className="card-actions" style={{ marginTop: 4 }}>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={() => handleDeleteMemoryCard(card.id)}
-                        >
-                          Удалить
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
+                ))}
+              {(
+                [
+                  ["workspaces", "Перейти: Проекты (Workspaces)"],
+                  ["engines", "Перейти: Исполнители"],
+                  ["proxies", "Перейти: Пул прокси"],
+                  ["memory", "Перейти: Память и поиск"],
+                  ["settings", "Перейти: Настройки"],
+                ] as [V3Section, string][]
+              )
+                .filter(([, label]) =>
+                  !cmdQuery.trim()
+                    ? true
+                    : label.toLowerCase().includes(cmdQuery.trim().toLowerCase())
+                )
+                .map(([sec, label]) => (
+                  <button
+                    key={`cmd-s-${sec}`}
+                    type="button"
+                    className="cmd-item"
+                    onClick={() => {
+                      setShowCmdPalette(false);
+                      handleSelectSection(sec);
+                    }}
+                  >
+                    <span>{label}</span>
+                    <span className="cmd-item-sub">Раздел</span>
+                  </button>
+                ))}
             </div>
-          )}
-
-          {memoryTab === "settings" && (
-            <div>
-              <div className="form-row">
-                <label className="toggle">
-                  <input
-                    type="checkbox"
-                    checked={enableMcpMemory}
-                    onChange={(e) => setEnableMcpMemory(e.target.checked)}
-                  />
-                  <span>
-                    Встроенный MCP-сервер памяти (`antipod-memory` в
-                    mcp_config.json каждого профиля)
-                  </span>
-                </label>
-              </div>
-              <div className="form-row">
-                <input
-                  type="password"
-                  value={geminiApiKey}
-                  onChange={(e) => setGeminiApiKey(e.target.value)}
-                  placeholder="Gemini API Key (опц.) — для сжатия «Эстафеты» (0% квоты IDE)"
-                />
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => handleSaveAssistantSettings(false)}
-                  disabled={busy}
-                >
-                  Сохранить настройки
-                </button>
-              </div>
-              <div className="form-row">
-                <span className="card-sub">
-                  Патч русификации Antigravity IDE:{" "}
-                  <strong>
-                    {!ruPatchStatus?.supported
-                      ? "Antigravity IDE не найден"
-                      : ruPatchStatus.patched
-                      ? "Применён"
-                      : "Не применён"}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => {
-                    setEnableRuPatch(true);
-                    void handleSaveAssistantSettings(true, true);
-                  }}
-                  disabled={busy || !ruPatchStatus?.supported}
-                >
-                  Применить патч RU
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEnableRuPatch(false);
-                    void handleSaveAssistantSettings(true, false);
-                  }}
-                  disabled={busy || !ruPatchStatus?.patched}
-                >
-                  Откатить патч
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+          </div>
         </div>
       )}
-
-      {((uiLayout === "sidebar" && sidebarSection === "logs") ||
-        (uiLayout !== "sidebar" && showLogs)) && (
-        <section className="log-panel">
-          <div className="log-head">
-            <h2>Журнал событий</h2>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={handleClearLogs}
-            >
-              Очистить
-            </button>
-          </div>
-          <div className="log-list">
-            {logs.length === 0 ? (
-              <div>Событий пока нет.</div>
-            ) : (
-              logs.map((line, idx) => <div key={idx}>{line}</div>)
-            )}
-          </div>
-        </section>
-      )}
-        </div>
-      </div>
 
       {handoffData && (
         <div

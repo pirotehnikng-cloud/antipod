@@ -27,9 +27,10 @@ pub use antidetect::{
 };
 pub use config::{
     app_data_dir, config_path, export_config_to, import_config_from, load_config, remove_profile,
-    save_antidetect_settings, save_assistant_settings, save_config, save_intercept_oauth,
-    save_mostlogin_settings, set_mostlogin_cdp_port, update_or_rename_profile, upsert_profile,
-    AppConfig, LaunchMode, ProfileConfig,
+    remove_proxy_entry, remove_workspace_entry, save_antidetect_settings, save_assistant_settings,
+    save_config, save_intercept_oauth, save_mostlogin_settings, set_mostlogin_cdp_port,
+    update_or_rename_profile, upsert_profile, upsert_proxy_entry, upsert_workspace_entry,
+    AppConfig, LaunchMode, ProfileConfig, ProxyEntry, WorkspaceEntry,
 };
 pub use isolation::{clear_profile_cache, import_system_account, SystemImportStats};
 pub use mcp::{run_mcp_memory_server, sync_mcp_memory_config};

@@ -21,6 +21,30 @@ pub enum LaunchMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyEntry {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceEntry {
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    #[serde(default = "default_scope")]
+    pub memory_scope: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+fn default_scope() -> String {
+    "global".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfileConfig {
     pub name: String,
     #[serde(default)]
@@ -38,6 +62,8 @@ pub struct ProfileConfig {
     pub mostlogin_profile_id: Option<String>,
     #[serde(default)]
     pub proxy: Option<String>,
+    #[serde(default)]
+    pub proxy_id: Option<String>,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -69,6 +95,10 @@ pub struct AppConfig {
     #[serde(default)]
     pub mostlogin_api_token: Option<String>,
     #[serde(default)]
+    pub proxy_pool: Vec<ProxyEntry>,
+    #[serde(default)]
+    pub workspaces: Vec<WorkspaceEntry>,
+    #[serde(default)]
     pub profiles: Vec<ProfileConfig>,
 }
 
@@ -87,6 +117,8 @@ impl Default for AppConfig {
             antidetect_provider: AntidetectProvider::MostLogin,
             mostlogin_api_url: default_mostlogin_api_url(),
             mostlogin_api_token: None,
+            proxy_pool: Vec::new(),
+            workspaces: Vec::new(),
             profiles: vec![
                 ProfileConfig {
                     name: "personal".to_string(),
@@ -98,6 +130,7 @@ impl Default for AppConfig {
                     antidetect_provider: None,
                     mostlogin_profile_id: None,
                     proxy: None,
+                    proxy_id: None,
                     tags: Vec::new(),
                 },
                 ProfileConfig {
@@ -110,6 +143,7 @@ impl Default for AppConfig {
                     antidetect_provider: None,
                     mostlogin_profile_id: None,
                     proxy: None,
+                    proxy_id: None,
                     tags: Vec::new(),
                 },
             ],
@@ -302,6 +336,69 @@ impl AppConfig {
             provider.default_api_url().to_string()
         }
     }
+
+    pub fn effective_proxy(&self, profile: &ProfileConfig) -> Option<String> {
+        if let Some(pid) = profile
+            .proxy_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(entry) = self.proxy_pool.iter().find(|e| e.id == pid) {
+                let u = entry.url.trim();
+                if !u.is_empty() {
+                    return Some(u.to_string());
+                }
+            }
+        }
+        profile
+            .proxy
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+    }
+}
+
+pub fn upsert_proxy_entry(entry: ProxyEntry) -> Result<Vec<ProxyEntry>, CoreError> {
+    let mut cfg = load_config()?;
+    if let Some(existing) = cfg.proxy_pool.iter_mut().find(|p| p.id == entry.id) {
+        *existing = entry;
+    } else {
+        cfg.proxy_pool.push(entry);
+    }
+    save_config(&cfg)?;
+    Ok(cfg.proxy_pool)
+}
+
+pub fn remove_proxy_entry(id: &str) -> Result<Vec<ProxyEntry>, CoreError> {
+    let mut cfg = load_config()?;
+    cfg.proxy_pool.retain(|p| p.id != id);
+    for p in &mut cfg.profiles {
+        if p.proxy_id.as_deref() == Some(id) {
+            p.proxy_id = None;
+        }
+    }
+    save_config(&cfg)?;
+    Ok(cfg.proxy_pool)
+}
+
+pub fn upsert_workspace_entry(entry: WorkspaceEntry) -> Result<Vec<WorkspaceEntry>, CoreError> {
+    let mut cfg = load_config()?;
+    if let Some(existing) = cfg.workspaces.iter_mut().find(|w| w.id == entry.id) {
+        *existing = entry;
+    } else {
+        cfg.workspaces.push(entry);
+    }
+    save_config(&cfg)?;
+    Ok(cfg.workspaces)
+}
+
+pub fn remove_workspace_entry(id: &str) -> Result<Vec<WorkspaceEntry>, CoreError> {
+    let mut cfg = load_config()?;
+    cfg.workspaces.retain(|w| w.id != id);
+    save_config(&cfg)?;
+    Ok(cfg.workspaces)
 }
 
 pub fn export_config_to(dest: &Path) -> Result<(), CoreError> {

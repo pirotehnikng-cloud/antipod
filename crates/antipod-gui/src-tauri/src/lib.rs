@@ -60,6 +60,8 @@ struct ProfileStatus {
     antidetect_provider: Option<antipod_core::AntidetectProvider>,
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
+    manual_proxy: Option<String>,
+    proxy_id: Option<String>,
     proxy_display: Option<String>,
     tags: Vec<String>,
     conversations_count: usize,
@@ -87,7 +89,36 @@ struct SaveProfileInput {
     antidetect_provider: Option<antipod_core::AntidetectProvider>,
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
+    proxy_id: Option<String>,
     tags: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct ProxyPoolItem {
+    id: String,
+    name: String,
+    url: String,
+    masked: String,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveProxyInput {
+    id: Option<String>,
+    name: String,
+    url: String,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveWorkspaceInput {
+    id: Option<String>,
+    name: String,
+    path: String,
+    memory_scope: Option<String>,
+    note: Option<String>,
 }
 
 fn open_url_in_browser(url: &str) -> Result<(), String> {
@@ -281,8 +312,8 @@ fn toggle_profile_from_tray(app: &AppHandle, name: &str) {
             .profiles
             .iter()
             .find(|p| p.name == name)
-            .and_then(|p| p.proxy.as_deref());
-        let Ok(local_proxy) = ensure_proxy_url(&state, name, raw_proxy) else {
+            .and_then(|p| cfg.effective_proxy(p));
+        let Ok(local_proxy) = ensure_proxy_url(&state, name, raw_proxy.as_deref()) else {
             return;
         };
         if let Ok(inst) =
@@ -320,26 +351,29 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
     let profiles_root = cfg.profiles_root.clone();
     Ok(cfg
         .profiles
-        .into_iter()
+        .iter()
         .map(|p| {
             let stats = live.get(&p.name).copied();
-            let proxy_display = antipod_core::mask_proxy_str(p.proxy.as_deref());
+            let effective_proxy = cfg.effective_proxy(p);
+            let proxy_display = antipod_core::mask_proxy_str(effective_proxy.as_deref());
             let act = antipod_core::profile_activity_stats(&profiles_root, &p.name);
             ProfileStatus {
-                name: p.name,
+                name: p.name.clone(),
                 mode: p.mode,
                 pid: stats.map(|s| s.0),
                 ram_mb: stats.map(|s| s.1),
                 process_count: stats.map(|s| s.2),
-                titlebar_color: p.titlebar_color,
+                titlebar_color: p.titlebar_color.clone(),
                 default_project: p.default_project.to_string_lossy().to_string(),
-                chrome_profile: p.chrome_profile,
-                browser_path: p.browser_path.map(|bp| bp.to_string_lossy().to_string()),
+                chrome_profile: p.chrome_profile.clone(),
+                browser_path: p.browser_path.as_ref().map(|bp| bp.to_string_lossy().to_string()),
                 antidetect_provider: p.antidetect_provider,
-                mostlogin_profile_id: p.mostlogin_profile_id,
-                proxy: p.proxy,
+                mostlogin_profile_id: p.mostlogin_profile_id.clone(),
+                proxy: effective_proxy,
+                manual_proxy: p.proxy.clone(),
+                proxy_id: p.proxy_id.clone(),
                 proxy_display,
-                tags: p.tags,
+                tags: p.tags.clone(),
                 conversations_count: act.conversations_count,
                 last_active_at: act.last_active_at,
                 recent_turns_5h: act.recent_turns_5h,
@@ -356,7 +390,8 @@ fn launch_profile(name: String, app: AppHandle, state: State<'_, AppState>) -> R
         .iter()
         .find(|p| p.name == name)
         .ok_or_else(|| format!("Профиль '{name}' не найден"))?;
-    let local_proxy = ensure_proxy_url(&state, &profile.name, profile.proxy.as_deref())?;
+    let eff_proxy = cfg.effective_proxy(profile);
+    let local_proxy = ensure_proxy_url(&state, &profile.name, eff_proxy.as_deref())?;
     let instance = antipod_core::launch_by_name_with_proxy(&cfg, &name, local_proxy.as_deref())
         .map_err(|e| e.to_string())?;
     let pid = instance.pid();
@@ -442,7 +477,8 @@ async fn open_chrome_oauth(name: String, state: State<'_, AppState>) -> Result<u
         return Ok(info.pid.unwrap_or(0));
     }
 
-    let local_proxy = ensure_proxy_url(&state, &profile.name, profile.proxy.as_deref())?;
+    let eff_proxy = cfg.effective_proxy(&profile);
+    let local_proxy = ensure_proxy_url(&state, &profile.name, eff_proxy.as_deref())?;
     let chrome_data = cfg.profiles_root.join(&profile.name).join("chrome-data");
     let isolated_dir = local_proxy.as_ref().map(|_| chrome_data.as_path());
 
@@ -637,6 +673,7 @@ async fn import_system_profile(
             antidetect_provider: None,
             mostlogin_profile_id: None,
             proxy: None,
+            proxy_id: None,
             tags: Vec::new(),
         })
         .map_err(|e| e.to_string())?;
@@ -729,6 +766,11 @@ fn save_profile(
         .filter(|s| !s.is_empty())
         .collect();
 
+    let normalized_proxy_id = input
+        .proxy_id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
     antipod_core::update_or_rename_profile(
         input.original_name.as_deref(),
         ProfileConfig {
@@ -741,18 +783,14 @@ fn save_profile(
             antidetect_provider: input.antidetect_provider,
             mostlogin_profile_id: normalized_ml_id,
             proxy: normalized_proxy.clone(),
+            proxy_id: normalized_proxy_id,
             tags: normalized_tags,
         },
     )
     .map_err(|e| e.to_string())?;
 
     if let Ok(mut bridges) = state.bridges.lock() {
-        let changed = bridges
-            .get(trimmed)
-            .is_some_and(|b| normalized_proxy.as_deref() != Some(b.raw_proxy.as_str()));
-        if changed {
-            bridges.remove(trimmed);
-        }
+        bridges.remove(trimmed);
     }
 
     refresh_tray(&app);
@@ -1119,6 +1157,133 @@ async fn self_update_antipod(download_url: String, app: AppHandle) -> Result<(),
 }
 
 #[tauri::command]
+fn list_proxy_pool() -> Result<Vec<ProxyPoolItem>, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(cfg
+        .proxy_pool
+        .into_iter()
+        .map(|p| ProxyPoolItem {
+            masked: antipod_core::mask_proxy_str(Some(&p.url)).unwrap_or_else(|| p.url.clone()),
+            id: p.id,
+            name: p.name,
+            url: p.url,
+            note: p.note,
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn save_proxy_pool_entry(
+    input: SaveProxyInput,
+    state: State<'_, AppState>,
+) -> Result<Vec<ProxyPoolItem>, String> {
+    let name = input.name.trim().to_string();
+    let url = input.url.trim().to_string();
+    if name.is_empty() || url.is_empty() {
+        return Err("Название и адрес прокси обязательны".to_string());
+    }
+    antipod_core::ProxyConfig::parse(&url).map_err(|e| e.to_string())?;
+    let id = input
+        .id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            format!("px-{ts}")
+        });
+    let note = input
+        .note
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    antipod_core::upsert_proxy_entry(antipod_core::ProxyEntry {
+        id,
+        name: name.clone(),
+        url,
+        note,
+    })
+    .map_err(|e| e.to_string())?;
+    if let Ok(mut bridges) = state.bridges.lock() {
+        bridges.clear();
+    }
+    append_log(&state, format!("Сохранён прокси в пул: \"{name}\""));
+    list_proxy_pool()
+}
+
+#[tauri::command]
+fn delete_proxy_pool_entry(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<ProxyPoolItem>, String> {
+    antipod_core::remove_proxy_entry(&id).map_err(|e| e.to_string())?;
+    if let Ok(mut bridges) = state.bridges.lock() {
+        bridges.clear();
+    }
+    append_log(&state, format!("Удалён прокси из пула ({id})"));
+    list_proxy_pool()
+}
+
+#[tauri::command]
+fn list_workspaces() -> Result<Vec<antipod_core::WorkspaceEntry>, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(cfg.workspaces)
+}
+
+#[tauri::command]
+fn save_workspace(
+    input: SaveWorkspaceInput,
+    state: State<'_, AppState>,
+) -> Result<Vec<antipod_core::WorkspaceEntry>, String> {
+    let name = input.name.trim().to_string();
+    let path = input.path.trim().to_string();
+    if name.is_empty() || path.is_empty() {
+        return Err("Название проекта и путь к папке обязательны".to_string());
+    }
+    let id = input
+        .id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            format!("ws-{ts}")
+        });
+    let memory_scope = input
+        .memory_scope
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| name.to_lowercase());
+    let note = input
+        .note
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let list = antipod_core::upsert_workspace_entry(antipod_core::WorkspaceEntry {
+        id,
+        name: name.clone(),
+        path: PathBuf::from(path),
+        memory_scope,
+        note,
+    })
+    .map_err(|e| e.to_string())?;
+    append_log(&state, format!("Сохранён проект \"{name}\""));
+    Ok(list)
+}
+
+#[tauri::command]
+fn delete_workspace(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<antipod_core::WorkspaceEntry>, String> {
+    let list = antipod_core::remove_workspace_entry(&id).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Удалён проект из списка ({id})"));
+    Ok(list)
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -1264,6 +1429,12 @@ pub fn run() {
             test_proxy_connection,
             save_profile,
             delete_profile,
+            list_proxy_pool,
+            save_proxy_pool_entry,
+            delete_proxy_pool_entry,
+            list_workspaces,
+            save_workspace,
+            delete_workspace,
             get_autostart,
             set_autostart,
             hide_to_tray,
