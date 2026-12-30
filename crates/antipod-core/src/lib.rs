@@ -12,6 +12,7 @@ pub mod mostlogin;
 pub mod oauth;
 pub mod proxy;
 pub mod russian_patch;
+pub mod snapshot;
 pub mod store;
 pub mod theme;
 pub mod worktree;
@@ -39,10 +40,11 @@ pub use isolation::{
 };
 pub use mcp::{run_mcp_memory_server, sync_external_engine_mcp, sync_mcp_memory_config};
 pub use memory::{
-    build_handoff_bundle, copy_conversation_to_profile, delete_memory, list_memories,
+    build_handoff_bundle, claim_agent_task, complete_agent_task, copy_conversation_to_profile,
+    create_agent_task, delete_agent_task, delete_memory, list_agent_tasks, list_memories,
     list_profile_conversations, profile_activity_stats, reindex_profile_chats, save_memory,
-    search_chats, search_memories, ChatSearchHit, ConversationSummary, HandoffBundle, IndexStats,
-    MemoryCard, ProfileActivityStats,
+    search_chats, search_memories, AgentTask, ChatSearchHit, ConversationSummary, HandoffBundle,
+    IndexStats, MemoryCard, ProfileActivityStats,
 };
 pub use russian_patch::{
     apply_profile_locale, apply_russian_patch, install_vscode_ru_language_pack,
@@ -69,6 +71,11 @@ pub use store::{
     create_custom_skill, install_store_item_to_target, list_store_catalog,
     uninstall_store_item_from_target, StoreCatalogEntry, StoreItem, StoreKind,
 };
+pub use snapshot::{
+    create_snapshot, delete_snapshot, list_snapshots, restore_snapshot, SnapshotFileRecord,
+    SnapshotInfo,
+};
+pub use worktree::{list_repo_worktrees, merge_worktree_branch, WorktreeEntryInfo};
 
 #[derive(Debug, Error)]
 pub enum CoreError {

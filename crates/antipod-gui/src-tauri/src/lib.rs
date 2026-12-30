@@ -1486,6 +1486,133 @@ fn save_custom_skill(
 }
 
 #[tauri::command]
+fn list_agent_tasks(
+    scope: Option<String>,
+    status: Option<String>,
+) -> Result<Vec<antipod_core::AgentTask>, String> {
+    antipod_core::list_agent_tasks(scope.as_deref(), status.as_deref(), 100)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_agent_task(
+    scope: String,
+    title: String,
+    description: String,
+    branch_name: String,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::AgentTask, String> {
+    let task = antipod_core::create_agent_task(&scope, &title, &description, &branch_name)
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("Команда: создана задача #{} \"{}\"", task.id, task.title),
+    );
+    Ok(task)
+}
+
+#[tauri::command]
+fn claim_agent_task(
+    id: i64,
+    assignee: String,
+    branch_name: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    antipod_core::claim_agent_task(id, &assignee, branch_name.as_deref())
+        .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("Команда: задача #{id} взята профилем \"{assignee}\""),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn complete_agent_task(
+    id: i64,
+    assignee: Option<String>,
+    result_summary: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    antipod_core::complete_agent_task(id, assignee.as_deref(), &result_summary)
+        .map_err(|e| e.to_string())?;
+    append_log(&state, format!("Команда: задача #{id} отмечена выполненной"));
+    Ok(())
+}
+
+#[tauri::command]
+fn delete_agent_task(id: i64, state: State<'_, AppState>) -> Result<(), String> {
+    antipod_core::delete_agent_task(id).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Команда: задача #{id} удалена"));
+    Ok(())
+}
+
+#[tauri::command]
+fn list_project_worktrees(repo_path: String) -> Result<Vec<antipod_core::WorktreeEntryInfo>, String> {
+    antipod_core::list_repo_worktrees(Path::new(repo_path.trim())).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn merge_project_worktree(
+    repo_path: String,
+    branch: String,
+    worktree_path: Option<String>,
+    remove_worktree: bool,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let wt_buf = worktree_path
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let msg = antipod_core::merge_worktree_branch(
+        Path::new(repo_path.trim()),
+        &branch,
+        remove_worktree,
+        wt_buf.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    append_log(&state, format!("Git Merge ({branch}): {msg}"));
+    Ok(msg)
+}
+
+#[tauri::command]
+fn list_config_snapshots() -> Result<Vec<antipod_core::SnapshotInfo>, String> {
+    antipod_core::list_snapshots().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_config_snapshot(
+    reason: String,
+    scope: String,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::SnapshotInfo, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let info = antipod_core::create_snapshot(&cfg, &reason, &scope).map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("Snapshot: создан снимок {} ({} файлов)", info.id, info.files_count),
+    );
+    Ok(info)
+}
+
+#[tauri::command]
+fn restore_config_snapshot(id: String, state: State<'_, AppState>) -> Result<usize, String> {
+    let restored = antipod_core::restore_snapshot(&id).map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("Snapshot: выполнен откат {id} (восстановлено файлов: {restored})"),
+    );
+    Ok(restored)
+}
+
+#[tauri::command]
+fn delete_config_snapshot(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    antipod_core::delete_snapshot(&id).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Snapshot: удалён снимок {id}"));
+    Ok(())
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -1641,6 +1768,17 @@ pub fn run() {
             install_store_item,
             uninstall_store_item,
             save_custom_skill,
+            list_agent_tasks,
+            create_agent_task,
+            claim_agent_task,
+            complete_agent_task,
+            delete_agent_task,
+            list_project_worktrees,
+            merge_project_worktree,
+            list_config_snapshots,
+            create_config_snapshot,
+            restore_config_snapshot,
+            delete_config_snapshot,
             get_autostart,
             set_autostart,
             hide_to_tray,

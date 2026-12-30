@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Возможности релиза `v3.2.0`
+## ✨ Возможности релиза `v3.3.0`
 
 Нажми на нужный раздел ниже, чтобы раскрыть подробное описание и настройки:
 
@@ -165,10 +165,21 @@
 <summary><b>10. AntiPod Store: каталог SKILL.md и MCP, права доступа, Drawer и свои скиллы (`v3.2.0`)</b></summary>
 <br>
 
-- **Единый каталог скиллов и MCP:** встроенная витрина готовых `SKILL.md` (Senior Code Review, Tauri + Rust Safety Audit, PowerShell Automation, Debug Root-Cause, UI/UX Polish) и MCP-серверов (`antipod-memory`, `filesystem`, `github`, `fetch`) с локальным кэшем в `store_cache/`.
+- **Единый каталог скиллов и MCP:** встроенная витрина готовых `SKILL.md` (Senior Code Review, YouTube Shorts Сценарист, Безопасный Git-релиз, Rust + Tauri v2 Отладчик, Экономный конспект и Эстафета) и MCP-серверов (`context7`, `github`, `playwright`, `antipod-memory`) с локальным кэшем в `store_cache/`.
 - **Права доступа, вес в токенах и фильтры:** на каждой карточке показаны права (`Файлы`, `Сеть`, `Терминал`, `API-ключ`), оценка объёма в токенах и число профилей; быстрый отбор по фильтрам (`Все`, `Скиллы`, `MCP`, `Мои скиллы`, `Установленные`), поиску и из палитры **`Ctrl+K`**.
 - **Боковая панель (`Drawer`):** предпросмотр `SKILL.md` и команды запуска MCP, ввод переменных окружения (например, `GITHUB_PERSONAL_ACCESS_TOKEN`), установка и удаление в 1 клик **в профиль**, **по `#тегу`** или **глобально** для Antigravity, OpenCode, Claude Code, Cursor, Codex и Custom CLI.
 - **«Сохранить как скилл»:** создание собственных переиспользуемых `SKILL.md` (`store_custom_skills.json`) прямо из интерфейса.
+
+</details>
+
+<details>
+<summary><b>11. Режим «Команда», Git Worktree Merge и снимки конфигов (`v3.3.0`)</b></summary>
+<br>
+
+- **Общая очередь задач агентов (`antipod-memory` MCP + GUI):** таблица `agent_tasks` в SQLite и MCP-инструменты `task_create`, `task_list`, `task_claim`, `task_done` с атомарным захватом задачи, чтобы несколько параллельных профилей/моделей не дублировали работу, плюс раздел **«Команда»** в интерфейсе.
+- **Управление `Git Worktree` и `Merge` в 1 клик:** список всех веток `worktree` для выбранного репозитория (несохранённые файлы и число новых коммитов) и безопасное слияние (`git merge --no-ff`) обратно в основную ветку с опциональной очисткой worktree.
+- **Снимки и откат конфигов (`Snapshots`):** автоматическое резервное копирование `profiles.toml`, `store_custom_skills.json` и MCP-конфигов профилей в `snapshots/` перед операциями в Store (а также вручную в **Настройках**) с откатом в 1 клик.
+- **Умный `Ctrl+K` и индикатор обновлений:** сквозной поиск по проектам, карточкам памяти и задачам команды в `Ctrl+K` + фоновая проверка новых релизов AntiPod в `Top Bar`.
 
 </details>
 
@@ -176,7 +187,7 @@
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v3.2.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v3.3.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* Перейдите в **Настройки → Антидетект-браузер (Local API)**, выберите браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.

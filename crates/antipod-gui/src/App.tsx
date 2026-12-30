@@ -15,6 +15,7 @@ type V3Section =
   | "workspaces"
   | "engines"
   | "proxies"
+  | "team"
   | "memory"
   | "store"
   | "activity"
@@ -255,6 +256,36 @@ interface StoreCatalogEntry {
   cached: boolean;
 }
 
+interface AgentTask {
+  id: number;
+  scope: string;
+  title: string;
+  description: string;
+  status: string;
+  assigned_to: string;
+  branch_name: string;
+  result_summary: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface WorktreeEntryInfo {
+  path: string;
+  branch: string;
+  head: string;
+  is_main: boolean;
+  dirty_files: number;
+  ahead_commits: number;
+}
+
+interface SnapshotInfo {
+  id: string;
+  reason: string;
+  scope: string;
+  created_at: number;
+  files_count: number;
+}
+
 function formatBrowserLabel(
   p: ProfileStatus,
   mlProfiles: MostLoginProfileInfo[],
@@ -289,13 +320,14 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.2.0");
+  const [appVersion, setAppVersion] = useState("3.3.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
       saved === "workspaces" ||
       saved === "engines" ||
       saved === "proxies" ||
+      saved === "team" ||
       saved === "memory" ||
       saved === "store" ||
       saved === "activity" ||
@@ -369,6 +401,22 @@ export default function App() {
   );
   const [newSkillPerms, setNewSkillPerms] = useState<string[]>(["Файлы"]);
 
+  const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskScope, setTaskScope] = useState("global");
+  const [taskBranch, setTaskBranch] = useState("");
+  const [taskDesc, setTaskDesc] = useState("");
+  const [taskAssignee, setTaskAssignee] = useState("");
+  const [taskSummaryDrafts, setTaskSummaryDrafts] = useState<Record<number, string>>({});
+
+  const [wtRepoPath, setWtRepoPath] = useState("");
+  const [worktrees, setWorktrees] = useState<WorktreeEntryInfo[]>([]);
+  const [wtLoading, setWtLoading] = useState(false);
+  const [wtRemoveAfterMerge, setWtRemoveAfterMerge] = useState(true);
+
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [snapReason, setSnapReason] = useState("");
+
   const [enableMcpMemory, setEnableMcpMemory] = useState(true);
   const [enableRuPatch, setEnableRuPatch] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState("");
@@ -439,20 +487,40 @@ export default function App() {
 
   async function refresh() {
     try {
-      const [list, auto, intercept, notice, logList, poolList, wsList, storeList] =
-        await Promise.all([
-          invoke<ProfileStatus[]>("list_profiles"),
-          invoke<boolean>("get_autostart"),
-          invoke<boolean>("get_intercept_oauth"),
-          invoke<string | null>("poll_oauth_notice"),
-          invoke<string[]>("get_logs"),
-          invoke<ProxyPoolItem[]>("list_proxy_pool"),
-          invoke<WorkspaceEntry[]>("list_workspaces"),
-          invoke<StoreCatalogEntry[]>("list_store_items"),
-        ]);
+      const [
+        list,
+        auto,
+        intercept,
+        notice,
+        logList,
+        poolList,
+        wsList,
+        storeList,
+        taskList,
+        snapList,
+      ] = await Promise.all([
+        invoke<ProfileStatus[]>("list_profiles"),
+        invoke<boolean>("get_autostart"),
+        invoke<boolean>("get_intercept_oauth"),
+        invoke<string | null>("poll_oauth_notice"),
+        invoke<string[]>("get_logs"),
+        invoke<ProxyPoolItem[]>("list_proxy_pool"),
+        invoke<WorkspaceEntry[]>("list_workspaces"),
+        invoke<StoreCatalogEntry[]>("list_store_items"),
+        invoke<AgentTask[]>("list_agent_tasks", { scope: null, status: null }),
+        invoke<SnapshotInfo[]>("list_config_snapshots"),
+      ]);
       setProxyPool(poolList);
       setWorkspaces(wsList);
       setStoreItems(storeList);
+      setAgentTasks(taskList);
+      setSnapshots(snapList);
+      if (!wtRepoPath && list.length > 0) {
+        setWtRepoPath(list[0].default_project);
+      }
+      if (!taskAssignee && list.length > 0) {
+        setTaskAssignee(list[0].name);
+      }
       setActiveStoreItem((prev) =>
         prev ? storeList.find((x) => x.id === prev.id) ?? null : null
       );
@@ -491,7 +559,41 @@ export default function App() {
 
   useEffect(() => {
     void getVersion()
-      .then((v) => setAppVersion(v))
+      .then((v) => {
+        setAppVersion(v);
+        void fetch(
+          "https://api.github.com/repos/pirotehnikng-cloud/antipod/releases/latest",
+          { headers: { Accept: "application/vnd.github+json" } }
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .then(
+            (
+              data: {
+                tag_name?: string;
+                html_url?: string;
+                assets?: { name?: string; browser_download_url?: string }[];
+              } | null
+            ) => {
+              if (!data) return;
+              const latest = (data.tag_name ?? "").replace(/^v/i, "").trim();
+              const current = v.replace(/^v/i, "").trim();
+              if (latest && latest !== current) {
+                const portable = (data.assets ?? []).find((a) =>
+                  (a.name ?? "").toLowerCase().includes("portable.zip")
+                );
+                setUpdateInfo({
+                  latest,
+                  url:
+                    data.html_url ||
+                    "https://github.com/pirotehnikng-cloud/antipod/releases/latest",
+                  hasUpdate: true,
+                  portableZipUrl: portable?.browser_download_url,
+                });
+              }
+            }
+          )
+          .catch(() => {});
+      })
       .catch(() => {});
     void (async () => {
       try {
@@ -1348,6 +1450,143 @@ export default function App() {
     }
   }
 
+  async function handleCreateAgentTask(e: FormEvent) {
+    e.preventDefault();
+    if (!taskTitle.trim()) return;
+    try {
+      await invoke("create_agent_task", {
+        scope: taskScope.trim() || "global",
+        title: taskTitle.trim(),
+        description: taskDesc.trim(),
+        branchName: taskBranch.trim(),
+      });
+      setTaskTitle("");
+      setTaskDesc("");
+      setTaskBranch("");
+      setStatusMsg("Задача добавлена в командную очередь");
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка создания задачи: ${String(err)}`);
+    }
+  }
+
+  async function handleClaimAgentTask(id: number) {
+    const who = taskAssignee.trim() || profiles[0]?.name || "agent";
+    try {
+      await invoke("claim_agent_task", {
+        id,
+        assignee: who,
+        branchName: `antipod/${who}`,
+      });
+      setStatusMsg(`Задача #${id} закреплена за "${who}"`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Не удалось взять задачу #${id}: ${String(err)}`);
+    }
+  }
+
+  async function handleCompleteAgentTask(id: number) {
+    const who = taskAssignee.trim() || profiles[0]?.name || "agent";
+    const summary = (taskSummaryDrafts[id] ?? "").trim() || "Выполнено через AntiPod";
+    try {
+      await invoke("complete_agent_task", {
+        id,
+        assignee: who,
+        resultSummary: summary,
+      });
+      setStatusMsg(`Задача #${id} отмечена завершённой`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка завершения задачи #${id}: ${String(err)}`);
+    }
+  }
+
+  async function handleDeleteAgentTask(id: number) {
+    try {
+      await invoke("delete_agent_task", { id });
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка удаления задачи: ${String(err)}`);
+    }
+  }
+
+  async function handleLoadWorktrees(pathOverride?: string) {
+    const targetPath = (pathOverride ?? wtRepoPath).trim();
+    if (!targetPath) return;
+    setWtLoading(true);
+    try {
+      const list = await invoke<WorktreeEntryInfo[]>("list_project_worktrees", {
+        repoPath: targetPath,
+      });
+      setWorktrees(list);
+      if (list.length === 0) {
+        setStatusMsg("В выбранной папке не найден Git-репозиторий");
+      }
+    } catch (err) {
+      setStatusMsg(`Ошибка чтения worktree: ${String(err)}`);
+    } finally {
+      setWtLoading(false);
+    }
+  }
+
+  async function handleMergeWorktree(wt: WorktreeEntryInfo) {
+    setBusy(true);
+    try {
+      const msg = await invoke<string>("merge_project_worktree", {
+        repoPath: wtRepoPath.trim(),
+        branch: wt.branch,
+        worktreePath: wt.path,
+        removeWorktree: wtRemoveAfterMerge,
+      });
+      setStatusMsg(msg);
+      await handleLoadWorktrees();
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка Merge: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateSnapshot() {
+    setBusy(true);
+    try {
+      const info = await invoke<SnapshotInfo>("create_config_snapshot", {
+        reason: snapReason.trim() || "Ручной снимок конфигов",
+        scope: "global",
+      });
+      setSnapReason("");
+      setStatusMsg(`Снимок ${info.id} создан (${info.files_count} файлов)`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка создания снимка: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestoreSnapshot(id: string) {
+    setBusy(true);
+    try {
+      const count = await invoke<number>("restore_config_snapshot", { id });
+      setStatusMsg(`Выполнен откат ${id} (восстановлено файлов: ${count})`);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка отката снимка: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSnapshot(id: string) {
+    try {
+      await invoke("delete_config_snapshot", { id });
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка удаления снимка: ${String(err)}`);
+    }
+  }
+
   async function handleSaveAssistantSettings(
     applyPatchNow: boolean,
     overrideRu?: boolean
@@ -2146,6 +2385,22 @@ export default function App() {
             </button>
             <button
               type="button"
+              className={`v3-nav-item ${v3Section === "team" ? "active" : ""}`}
+              onClick={() => {
+                handleSelectSection("team");
+                if (wtRepoPath.trim()) {
+                  void handleLoadWorktrees(wtRepoPath);
+                }
+              }}
+              title="Очередь задач агентов (task_*) и управление Git Worktree / Merge"
+            >
+              <span>Команда</span>
+              <span className="v3-nav-count">
+                {agentTasks.filter((t) => t.status !== "done").length}
+              </span>
+            </button>
+            <button
+              type="button"
               className={`v3-nav-item ${v3Section === "memory" ? "active" : ""}`}
               onClick={() => handleSelectSection("memory")}
               title="SQLite FTS5 поиск по чатам, карточки antipod-memory и Эстафета"
@@ -2779,7 +3034,258 @@ export default function App() {
             </>
           )}
 
-          {/* 4. MEMORY & HANDOFF SECTION */}
+          {/* 4. TEAM & WORKTREE MERGE SECTION (STAGE 4) */}
+          {v3Section === "team" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>Режим «Команда» и Git Worktree</h2>
+                  <p className="v3-section-sub">
+                    Общая очередь задач в <code>antipod-memory</code> MCP (
+                    <code>task_create</code> / <code>task_claim</code> /{" "}
+                    <code>task_done</code>) и слияние веток <code>git worktree</code>
+                  </p>
+                </div>
+                <div className="toolbar">
+                  <select
+                    value={taskAssignee}
+                    onChange={(e) => setTaskAssignee(e.target.value)}
+                    title="Активный профиль для взятия и завершения задач"
+                  >
+                    {profiles.map((p) => (
+                      <option key={p.name} value={p.name}>
+                        Агент: {p.name} [{engineBadge(p.engine ?? "antigravity")}]
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="panel-box">
+                <h3>Очередь задач для параллельных агентов</h3>
+                <form onSubmit={handleCreateAgentTask}>
+                  <div className="form-row">
+                    <input
+                      type="text"
+                      value={taskTitle}
+                      onChange={(e) => setTaskTitle(e.target.value)}
+                      placeholder="Название задачи (например: Написать unit-тесты для прокси)"
+                      required
+                    />
+                    <input
+                      type="text"
+                      value={taskScope}
+                      onChange={(e) => setTaskScope(e.target.value)}
+                      placeholder="Проект / scope (global)"
+                    />
+                    <input
+                      type="text"
+                      value={taskBranch}
+                      onChange={(e) => setTaskBranch(e.target.value)}
+                      placeholder="Ветка (опционально)"
+                    />
+                  </div>
+                  <div className="form-row" style={{ marginTop: 8 }}>
+                    <input
+                      type="text"
+                      value={taskDesc}
+                      onChange={(e) => setTaskDesc(e.target.value)}
+                      placeholder="Критерии приёмки и целевые файлы..."
+                    />
+                    <button type="submit" className="btn-primary">
+                      + В очередь задач
+                    </button>
+                  </div>
+                </form>
+
+                <div className="log-list" style={{ marginTop: 10 }}>
+                  {agentTasks.length === 0 ? (
+                    <div>
+                      Задач пока нет. Создайте задачу здесь или через MCP-инструмент{" "}
+                      <code>task_create</code> в любом агенте.
+                    </div>
+                  ) : (
+                    agentTasks.map((t) => (
+                      <div key={t.id} className="search-hit">
+                        <div className="card-head">
+                          <div>
+                            <strong>
+                              #{t.id} [{t.scope}] {t.title}
+                            </strong>{" "}
+                            {t.branch_name && (
+                              <span className="card-path">({t.branch_name})</span>
+                            )}
+                          </div>
+                          <span
+                            className={
+                              t.status === "done"
+                                ? "pill running"
+                                : t.status === "claimed"
+                                ? "pill warn"
+                                : "pill stopped"
+                            }
+                          >
+                            {t.status === "open"
+                              ? "Открыта"
+                              : t.status === "claimed"
+                              ? `В работе: ${t.assigned_to}`
+                              : `Готово (${t.assigned_to})`}
+                          </span>
+                        </div>
+                        {t.description && (
+                          <div className="card-sub">{t.description}</div>
+                        )}
+                        {t.result_summary && (
+                          <div className="proxy-badge ok" style={{ marginTop: 4 }}>
+                            Итог: {t.result_summary}
+                          </div>
+                        )}
+                        <div className="card-actions" style={{ marginTop: 6 }}>
+                          {t.status === "open" && (
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={() => void handleClaimAgentTask(t.id)}
+                            >
+                              Взять в работу ({taskAssignee || "agent"})
+                            </button>
+                          )}
+                          {t.status !== "done" && (
+                            <>
+                              <input
+                                type="text"
+                                style={{ maxWidth: 260 }}
+                                value={taskSummaryDrafts[t.id] ?? ""}
+                                onChange={(e) =>
+                                  setTaskSummaryDrafts((prev) => ({
+                                    ...prev,
+                                    [t.id]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Короткий итог выполнения..."
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void handleCompleteAgentTask(t.id)}
+                              >
+                                Завершить
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => void handleDeleteAgentTask(t.id)}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="panel-box">
+                <h3>Изоляция Git Worktree и Merge веток агентов</h3>
+                <div className="form-row">
+                  <select
+                    value={wtRepoPath}
+                    onChange={(e) => {
+                      setWtRepoPath(e.target.value);
+                      void handleLoadWorktrees(e.target.value);
+                    }}
+                  >
+                    <option value="">-- Выберите проект --</option>
+                    {combinedWorkspaces.map((ws) => (
+                      <option key={ws.path} value={ws.path}>
+                        {ws.name} — {ws.path}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={wtRepoPath}
+                    onChange={(e) => setWtRepoPath(e.target.value)}
+                    placeholder="Путь к Git-репозиторию"
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => void handleLoadWorktrees()}
+                    disabled={!wtRepoPath.trim() || wtLoading}
+                  >
+                    {wtLoading ? "Загрузка..." : "Показать worktree"}
+                  </button>
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={wtRemoveAfterMerge}
+                      onChange={(e) => setWtRemoveAfterMerge(e.target.checked)}
+                    />
+                    <span>Удалять worktree и ветку после успешного Merge</span>
+                  </label>
+                </div>
+
+                <div className="log-list" style={{ marginTop: 10 }}>
+                  {worktrees.length === 0 ? (
+                    <div>
+                      Нет активных worktree (или нажмите «Показать worktree» для
+                      выбранного Git-репозитория).
+                    </div>
+                  ) : (
+                    worktrees.map((wt) => (
+                      <div key={wt.path} className="search-hit">
+                        <div className="card-head">
+                          <div>
+                            <strong>{wt.branch}</strong>{" "}
+                            <span className="card-path">[{wt.head}]</span>{" "}
+                            {wt.is_main && (
+                              <span className="pill stopped">Основной</span>
+                            )}
+                          </div>
+                          <div>
+                            {wt.dirty_files > 0 && (
+                              <span className="pill warn">
+                                Несохранённых файлов: {wt.dirty_files}
+                              </span>
+                            )}{" "}
+                            {!wt.is_main && (
+                              <span className="pill running">
+                                Новых коммитов: {wt.ahead_commits}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="card-path">{wt.path}</div>
+                        {!wt.is_main && (
+                          <div className="card-actions" style={{ marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              disabled={busy || wt.dirty_files > 0}
+                              onClick={() => void handleMergeWorktree(wt)}
+                              title={
+                                wt.dirty_files > 0
+                                  ? "Сначала закоммитьте изменения внутри worktree"
+                                  : `Выполнить git merge --no-ff ${wt.branch} в основную ветку`
+                              }
+                            >
+                              Merge «{wt.branch}» в основную
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* 5. MEMORY & HANDOFF SECTION */}
           {v3Section === "memory" && (
             <>
               <div className="v3-section-head">
@@ -3325,6 +3831,69 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              <div className="panel-box">
+                <h3>Снимки и откат конфигов (Snapshots)</h3>
+                <p className="modal-desc" style={{ marginBottom: 10 }}>
+                  AntiPod автоматически сохраняет снимок <code>profiles.toml</code>{" "}
+                  и MCP-конфигов профилей перед установкой или удалением из Store.
+                </p>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={snapReason}
+                    onChange={(e) => setSnapReason(e.target.value)}
+                    placeholder="Комментарий к снимку (необязательно)"
+                  />
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => void handleCreateSnapshot()}
+                    disabled={busy}
+                  >
+                    Создать снимок сейчас
+                  </button>
+                </div>
+                <div className="log-list" style={{ marginTop: 10 }}>
+                  {snapshots.length === 0 ? (
+                    <div>Сохранённых снимков пока нет.</div>
+                  ) : (
+                    snapshots.map((snap) => (
+                      <div key={snap.id} className="search-hit">
+                        <div className="card-head">
+                          <div>
+                            <strong>{snap.reason}</strong>{" "}
+                            <span className="card-path">
+                              ({snap.scope} · файлов: {snap.files_count})
+                            </span>
+                          </div>
+                          <span className="card-path">
+                            {formatRelativeTime(snap.created_at)}
+                          </span>
+                        </div>
+                        <div className="card-actions" style={{ marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => void handleRestoreSnapshot(snap.id)}
+                            disabled={busy}
+                          >
+                            Откатить конфиги
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => void handleDeleteSnapshot(snap.id)}
+                            disabled={busy}
+                          >
+                            Удалить
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </>
           )}
         </main>
@@ -3641,9 +4210,10 @@ export default function App() {
                   ["workspaces", "Перейти: Проекты (Workspaces)"],
                   ["engines", "Перейти: Исполнители"],
                   ["proxies", "Перейти: Пул прокси"],
+                  ["team", "Перейти: Команда (задачи и Git Worktree)"],
                   ["memory", "Перейти: Память и поиск"],
                   ["store", "Перейти: AntiPod Store (скиллы и MCP)"],
-                  ["settings", "Перейти: Настройки"],
+                  ["settings", "Перейти: Настройки и снимки"],
                 ] as [V3Section, string][]
               )
                 .filter(([, label]) =>
@@ -3665,6 +4235,101 @@ export default function App() {
                     <span className="cmd-item-sub">Раздел</span>
                   </button>
                 ))}
+              {cmdQuery.trim() &&
+                combinedWorkspaces
+                  .filter(
+                    (ws) =>
+                      ws.name
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase()) ||
+                      ws.path
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase())
+                  )
+                  .slice(0, 5)
+                  .map((ws) => (
+                    <button
+                      key={`cmd-ws-${ws.path}`}
+                      type="button"
+                      className="cmd-item"
+                      onClick={() => {
+                        setShowCmdPalette(false);
+                        handleSelectSection("workspaces");
+                      }}
+                    >
+                      <span>
+                        <strong>{ws.name}</strong> ·{" "}
+                        <span className="cmd-item-sub">{ws.path}</span>
+                      </span>
+                      <span className="cmd-item-sub">Проект</span>
+                    </button>
+                  ))}
+              {cmdQuery.trim() &&
+                memoryCards
+                  .filter(
+                    (mc) =>
+                      mc.title
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase()) ||
+                      mc.content
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase())
+                  )
+                  .slice(0, 5)
+                  .map((mc) => (
+                    <button
+                      key={`cmd-mc-${mc.id}`}
+                      type="button"
+                      className="cmd-item"
+                      onClick={() => {
+                        setShowCmdPalette(false);
+                        handleSelectSection("memory");
+                        setMemoryTab("cards");
+                      }}
+                    >
+                      <span>
+                        <strong>
+                          #{mc.id} [{mc.scope}] {mc.title}
+                        </strong>{" "}
+                        ·{" "}
+                        <span className="cmd-item-sub">
+                          {mc.content.slice(0, 60)}
+                        </span>
+                      </span>
+                      <span className="cmd-item-sub">Память</span>
+                    </button>
+                  ))}
+              {cmdQuery.trim() &&
+                agentTasks
+                  .filter(
+                    (tk) =>
+                      tk.title
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase()) ||
+                      tk.description
+                        .toLowerCase()
+                        .includes(cmdQuery.trim().toLowerCase())
+                  )
+                  .slice(0, 5)
+                  .map((tk) => (
+                    <button
+                      key={`cmd-tk-${tk.id}`}
+                      type="button"
+                      className="cmd-item"
+                      onClick={() => {
+                        setShowCmdPalette(false);
+                        handleSelectSection("team");
+                      }}
+                    >
+                      <span>
+                        <strong>
+                          #{tk.id} {tk.title}
+                        </strong>{" "}
+                        · <span className="cmd-item-sub">{tk.status}</span>
+                      </span>
+                      <span className="cmd-item-sub">Команда</span>
+                    </button>
+                  ))}
               {cmdQuery.trim() &&
                 storeItems
                   .filter(

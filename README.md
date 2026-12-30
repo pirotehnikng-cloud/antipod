@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v3.2.0`)
+## ✨ Release Features (`v3.3.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -165,10 +165,21 @@ Click any section below to expand full details and configuration options:
 <summary><b>10. AntiPod Store: SKILL.md &amp; MCP Catalog, Permissions Drawer &amp; Custom Skills (`v3.2.0`)</b></summary>
 <br>
 
-- **Curated Skills & MCP Registry:** Built-in catalog of ready-to-use `SKILL.md` agent workflows (Code Review, Tauri + Rust Safety Audit, PowerShell Automation, Debug Root-Cause, UI/UX Polish) and MCP servers (`antipod-memory`, `filesystem`, `github`, `fetch`) with local caching in `store_cache/`.
+- **Curated Skills & MCP Registry:** Built-in catalog of ready-to-use `SKILL.md` workflows (Senior Code Review, YouTube Shorts Scriptwriter, Safe Git Release, Rust + Tauri v2 Debugger, Compact Handoff) and MCP servers (`context7`, `github`, `playwright`, `antipod-memory`) with local caching in `store_cache/`.
 - **Permissions, Token Budget & Filters:** Every item displays required permissions (`Файлы`, `Сеть`, `Терминал`, `API-ключ`), approximate token weight, and installed profile count; filter quickly via pills (`All`, `Skills`, `MCP`, `My Skills`, `Installed`), search bar, or `Ctrl+K` Command Palette.
 - **Slide-Over Drawer (`profile:` / `tag:` / `global`):** Inspect full `SKILL.md` or MCP launch commands, fill optional environment keys (e.g. `GITHUB_PERSONAL_ACCESS_TOKEN`), and install or uninstall across a single profile, a `#tag` group, or globally in 1 click (supports Antigravity, OpenCode, Claude Code, Cursor, Codex, and Custom CLI configs).
 - **Save as Skill (`SKILL.md`):** Convert any prompt or workflow directly into a reusable custom skill saved in `store_custom_skills.json`.
+
+</details>
+
+<details>
+<summary><b>11. Team Mode (MCP Task Queue), Git Worktree Merge &amp; Config Snapshots (`v3.3.0`)</b></summary>
+<br>
+
+- **Shared Team Task Queue (`antipod-memory` MCP + GUI):** Built-in `agent_tasks` SQLite queue with atomic task claiming (`task_create`, `task_list`, `task_claim`, `task_done`) so parallel agents across any vendor coordinate work without duplicates, manageable directly from the new **Team** (`Команда`) view.
+- **Git Worktree Manager & 1-Click `Merge`:** Inspect all active `git worktree` branches per repository (dirty file count, ahead commits) and safely merge an agent's branch (`git merge --no-ff`) back into the main branch with optional worktree cleanup.
+- **Automatic Config Snapshots & Rollback:** Automatically captures `profiles.toml`, `store_custom_skills.json`, and per-profile MCP configs into `snapshots/` before Store changes (or manually in **Settings**) with 1-click config restore.
+- **Upgraded `Ctrl+K` & Background Release Check:** Search Projects, Memory cards, and Team tasks right inside `Ctrl+K`, plus automatic background update indicator in the Top Bar.
 
 </details>
 
@@ -176,7 +187,7 @@ Click any section below to expand full details and configuration options:
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v3.2.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.3.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

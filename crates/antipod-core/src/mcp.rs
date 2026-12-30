@@ -6,7 +6,10 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 
 use crate::config::EngineKind;
-use crate::memory::{delete_memory, list_memories, save_memory, search_chats, search_memories};
+use crate::memory::{
+    claim_agent_task, complete_agent_task, create_agent_task, delete_memory, list_agent_tasks,
+    list_memories, save_memory, search_chats, search_memories,
+};
 use crate::CoreError;
 
 fn write_mcp_memory_file(cfg_path: &Path, server_exe: Option<&Path>) -> Result<(), CoreError> {
@@ -285,6 +288,58 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["id"]
             }
+        },
+        {
+            "name": "task_create",
+            "description": "Create a shared task in the AntiPod team queue so parallel agents/engines can pick it up without duplicating work.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Short task title" },
+                    "description": { "type": "string", "description": "Acceptance criteria, target files, and context" },
+                    "scope": { "type": "string", "description": "Project scope name or 'global'" },
+                    "branch_name": { "type": "string", "description": "Optional target git branch" }
+                },
+                "required": ["title"]
+            }
+        },
+        {
+            "name": "task_list",
+            "description": "List tasks in the AntiPod shared team queue, optionally filtered by scope or status ('open', 'claimed', 'done').",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": { "type": "string" },
+                    "status": { "type": "string" },
+                    "limit": { "type": "integer" }
+                }
+            }
+        },
+        {
+            "name": "task_claim",
+            "description": "Atomically claim an 'open' task so other agents do not work on the same task simultaneously.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Task numeric ID" },
+                    "assignee": { "type": "string", "description": "Profile or agent name (defaults to ANTIPOD_PROFILE)" },
+                    "branch_name": { "type": "string", "description": "Git branch or worktree used for this task" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "task_done",
+            "description": "Mark a task as 'done' and record a concise result summary for teammates or handoff.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Task numeric ID" },
+                    "result_summary": { "type": "string", "description": "Summary of changes, tests run, or output" },
+                    "assignee": { "type": "string", "description": "Optional completer name" }
+                },
+                "required": ["id", "result_summary"]
+            }
         }
     ])
 }
@@ -346,6 +401,55 @@ fn execute_tool(name: &str, args: &Value, profile_env: &str) -> Result<String, C
                 .ok_or_else(|| CoreError::Config("Missing integer 'id'".to_string()))?;
             delete_memory(id)?;
             Ok(format!("Deleted memory card #{id}"))
+        }
+        "task_create" => {
+            let title = args.get("title").and_then(Value::as_str).unwrap_or("");
+            let description = args.get("description").and_then(Value::as_str).unwrap_or("");
+            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("global");
+            let branch = args.get("branch_name").and_then(Value::as_str).unwrap_or("");
+            let t = create_agent_task(scope, title, description, branch)?;
+            Ok(serde_json::to_string_pretty(&t)?)
+        }
+        "task_list" => {
+            let scope = args.get("scope").and_then(Value::as_str);
+            let status = args.get("status").and_then(Value::as_str);
+            let limit = args
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or(30);
+            let list = list_agent_tasks(scope, status, limit)?;
+            Ok(serde_json::to_string_pretty(&list)?)
+        }
+        "task_claim" => {
+            let id = args
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| CoreError::Config("Missing integer 'id'".to_string()))?;
+            let assignee = args
+                .get("assignee")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(profile_env);
+            let branch = args.get("branch_name").and_then(Value::as_str);
+            claim_agent_task(id, assignee, branch)?;
+            Ok(format!("Claimed task #{id} by {assignee}"))
+        }
+        "task_done" => {
+            let id = args
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| CoreError::Config("Missing integer 'id'".to_string()))?;
+            let summary = args
+                .get("result_summary")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let assignee = args
+                .get("assignee")
+                .and_then(Value::as_str)
+                .or(Some(profile_env));
+            complete_agent_task(id, assignee, summary)?;
+            Ok(format!("Completed task #{id}"))
         }
         _ => Err(CoreError::Config(format!("Unknown tool: {name}"))),
     }

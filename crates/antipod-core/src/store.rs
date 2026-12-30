@@ -424,6 +424,11 @@ pub fn install_store_item_to_target(
         .into_iter()
         .find(|x| x.id == item_id)
         .ok_or_else(|| CoreError::Config(format!("Элемент Store '{item_id}' не найден")))?;
+    let _ = crate::snapshot::create_snapshot(
+        cfg,
+        &format!("Автоснимок перед установкой \"{}\"", item.name),
+        target,
+    );
     cache_item_locally(&item);
 
     let targets = resolve_target_profiles(cfg, target)?;
@@ -517,6 +522,11 @@ pub fn uninstall_store_item_from_target(
         .into_iter()
         .find(|x| x.id == item_id)
         .ok_or_else(|| CoreError::Config(format!("Элемент Store '{item_id}' не найден")))?;
+    let _ = crate::snapshot::create_snapshot(
+        cfg,
+        &format!("Автоснимок перед удалением \"{}\"", item.name),
+        target,
+    );
     let targets = resolve_target_profiles(cfg, target)?;
     let mut count = 0usize;
 

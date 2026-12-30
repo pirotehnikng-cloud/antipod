@@ -39,6 +39,20 @@ pub struct MemoryCard {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct AgentTask {
+    pub id: i64,
+    pub scope: String,
+    pub title: String,
+    pub description: String,
+    pub status: String,
+    pub assigned_to: String,
+    pub branch_name: String,
+    pub result_summary: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ConversationSummary {
     pub conversation_id: String,
     pub title: String,
@@ -121,6 +135,18 @@ fn open_db_at(path: &Path) -> Result<Connection, CoreError> {
             INSERT INTO memories_fts(rowid, title, content, tags, scope, source_profile)
             VALUES (new.id, new.title, new.content, new.tags, new.scope, new.source_profile);
         END;
+        CREATE TABLE IF NOT EXISTS agent_tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scope TEXT NOT NULL DEFAULT 'global',
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'open',
+            assigned_to TEXT NOT NULL DEFAULT '',
+            branch_name TEXT NOT NULL DEFAULT '',
+            result_summary TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
         "#,
     )
     .map_err(|e| CoreError::Config(format!("Ошибка инициализации схемы SQLite: {e}")))?;
@@ -508,6 +534,200 @@ pub fn delete_memory(id: i64) -> Result<(), CoreError> {
     let conn = open_db()?;
     conn.execute("DELETE FROM memories WHERE id = ?1", params![id])
         .map_err(|e| CoreError::Config(format!("Ошибка удаления карточки памяти: {e}")))?;
+    Ok(())
+}
+
+pub fn create_agent_task(
+    scope: &str,
+    title: &str,
+    description: &str,
+    branch_name: &str,
+) -> Result<AgentTask, CoreError> {
+    let path = memory_db_path()?;
+    create_agent_task_at(scope, title, description, branch_name, &path)
+}
+
+pub fn create_agent_task_at(
+    scope: &str,
+    title: &str,
+    description: &str,
+    branch_name: &str,
+    db_path: &Path,
+) -> Result<AgentTask, CoreError> {
+    let clean_title = title.trim();
+    if clean_title.is_empty() {
+        return Err(CoreError::Config("Название задачи не может быть пустым".to_string()));
+    }
+    let clean_scope = if scope.trim().is_empty() {
+        "global"
+    } else {
+        scope.trim()
+    };
+    let clean_desc = description.trim();
+    let clean_branch = branch_name.trim();
+    let now = now_unix();
+    let conn = open_db_at(db_path)?;
+    conn.execute(
+        "INSERT INTO agent_tasks (scope, title, description, status, assigned_to, branch_name, result_summary, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, 'open', '', ?4, '', ?5, ?6)",
+        params![clean_scope, clean_title, clean_desc, clean_branch, now, now],
+    )
+    .map_err(|e| CoreError::Config(format!("Ошибка создания задачи: {e}")))?;
+    let id = conn.last_insert_rowid();
+    Ok(AgentTask {
+        id,
+        scope: clean_scope.to_string(),
+        title: clean_title.to_string(),
+        description: clean_desc.to_string(),
+        status: "open".to_string(),
+        assigned_to: String::new(),
+        branch_name: clean_branch.to_string(),
+        result_summary: String::new(),
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+pub fn list_agent_tasks(
+    scope: Option<&str>,
+    status: Option<&str>,
+    limit: usize,
+) -> Result<Vec<AgentTask>, CoreError> {
+    let path = memory_db_path()?;
+    list_agent_tasks_at(scope, status, limit, &path)
+}
+
+pub fn list_agent_tasks_at(
+    scope: Option<&str>,
+    status: Option<&str>,
+    limit: usize,
+    db_path: &Path,
+) -> Result<Vec<AgentTask>, CoreError> {
+    let conn = open_db_at(db_path)?;
+    let limit_i64 = limit.clamp(1, 200) as i64;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, scope, title, description, status, assigned_to, branch_name, result_summary, created_at, updated_at \
+             FROM agent_tasks ORDER BY CASE status WHEN 'claimed' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, updated_at DESC, id DESC LIMIT ?1",
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка списка задач: {e}")))?;
+    let rows = stmt
+        .query_map(params![limit_i64], |r| {
+            Ok(AgentTask {
+                id: r.get(0)?,
+                scope: r.get(1)?,
+                title: r.get(2)?,
+                description: r.get(3)?,
+                status: r.get(4)?,
+                assigned_to: r.get(5)?,
+                branch_name: r.get(6)?,
+                result_summary: r.get(7)?,
+                created_at: r.get(8)?,
+                updated_at: r.get(9)?,
+            })
+        })
+        .map_err(|e| CoreError::Config(format!("Ошибка чтения задач: {e}")))?;
+
+    let scope_f = scope.map(str::trim).filter(|s| !s.is_empty());
+    let status_f = status.map(str::trim).filter(|s| !s.is_empty());
+    let mut out = Vec::new();
+    for t in rows.flatten() {
+        if let Some(sc) = scope_f {
+            if t.scope != sc && t.scope != "global" {
+                continue;
+            }
+        }
+        if let Some(st) = status_f {
+            if t.status != st {
+                continue;
+            }
+        }
+        out.push(t);
+    }
+    Ok(out)
+}
+
+pub fn claim_agent_task(id: i64, assignee: &str, branch_name: Option<&str>) -> Result<(), CoreError> {
+    let path = memory_db_path()?;
+    claim_agent_task_at(id, assignee, branch_name, &path)
+}
+
+pub fn claim_agent_task_at(
+    id: i64,
+    assignee: &str,
+    branch_name: Option<&str>,
+    db_path: &Path,
+) -> Result<(), CoreError> {
+    let who = if assignee.trim().is_empty() {
+        "agent"
+    } else {
+        assignee.trim()
+    };
+    let branch = branch_name.map(str::trim).unwrap_or("");
+    let now = now_unix();
+    let conn = open_db_at(db_path)?;
+    let changed = conn
+        .execute(
+            "UPDATE agent_tasks SET status = 'claimed', assigned_to = ?1, \
+             branch_name = CASE WHEN ?2 != '' THEN ?2 ELSE branch_name END, updated_at = ?3 \
+             WHERE id = ?4 AND status = 'open'",
+            params![who, branch, now, id],
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка взятия задачи: {e}")))?;
+    if changed == 0 {
+        let current: Option<(String, String)> = conn
+            .query_row(
+                "SELECT status, assigned_to FROM agent_tasks WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        return match current {
+            None => Err(CoreError::Config(format!("Задача #{id} не найдена"))),
+            Some((st, owner)) => Err(CoreError::Config(format!(
+                "Задача #{id} недоступна (status={st}, assigned_to={owner})"
+            ))),
+        };
+    }
+    Ok(())
+}
+
+pub fn complete_agent_task(
+    id: i64,
+    assignee: Option<&str>,
+    result_summary: &str,
+) -> Result<(), CoreError> {
+    let path = memory_db_path()?;
+    complete_agent_task_at(id, assignee, result_summary, &path)
+}
+
+pub fn complete_agent_task_at(
+    id: i64,
+    assignee: Option<&str>,
+    result_summary: &str,
+    db_path: &Path,
+) -> Result<(), CoreError> {
+    let who = assignee.map(str::trim).unwrap_or("");
+    let now = now_unix();
+    let conn = open_db_at(db_path)?;
+    let changed = conn
+        .execute(
+            "UPDATE agent_tasks SET status = 'done', result_summary = ?1, \
+             assigned_to = CASE WHEN assigned_to = '' AND ?2 != '' THEN ?2 ELSE assigned_to END, \
+             updated_at = ?3 WHERE id = ?4",
+            params![result_summary.trim(), who, now, id],
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка завершения задачи: {e}")))?;
+    if changed == 0 {
+        return Err(CoreError::Config(format!("Задача #{id} не найдена")));
+    }
+    Ok(())
+}
+
+pub fn delete_agent_task(id: i64) -> Result<(), CoreError> {
+    let conn = open_db()?;
+    conn.execute("DELETE FROM agent_tasks WHERE id = ?1", params![id])
+        .map_err(|e| CoreError::Config(format!("Ошибка удаления задачи: {e}")))?;
     Ok(())
 }
 
@@ -1147,6 +1367,35 @@ mod tests {
         let chat_hits = search_chats_at("Shell_NotifyIconW", 10, &db_path).expect("search chats");
         assert_eq!(chat_hits.len(), 1);
         assert_eq!(chat_hits[0].profile_name, "personal");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn agent_task_queue_lifecycle() {
+        let base = std::env::temp_dir().join(format!("antipod_tasks_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let db_path = base.join("mem.db");
+
+        let t = create_agent_task_at(
+            "antipod",
+            "Написать тесты для прокси",
+            "Проверить HTTP/SOCKS5",
+            "antipod/opencode-1",
+            &db_path,
+        )
+        .expect("create task");
+        assert_eq!(t.status, "open");
+
+        claim_agent_task_at(t.id, "opencode-1", None, &db_path).expect("claim 1");
+        assert!(claim_agent_task_at(t.id, "claude-2", None, &db_path).is_err());
+
+        complete_agent_task_at(t.id, Some("opencode-1"), "Все тесты зелёные", &db_path)
+            .expect("complete");
+        let list = list_agent_tasks_at(Some("antipod"), Some("done"), 10, &db_path).expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].assigned_to, "opencode-1");
+        assert_eq!(list[0].result_summary, "Все тесты зелёные");
 
         let _ = fs::remove_dir_all(&base);
     }
