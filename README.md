@@ -14,7 +14,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20(x64)-0078D6?logo=windows)](https://github.com/pirotehnikng-cloud/antipod/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v200) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
+[Download Windows Release](https://github.com/pirotehnikng-cloud/antipod/releases/latest) · [Release Features](#-release-features-v300) · [Quick Start](#-quick-start) · [CLI Tool](#-command-line-interface-antipod-cli) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v2.0.0`)
+## ✨ Release Features (`v3.0.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -109,7 +109,8 @@ Click any section below to expand full details and configuration options:
 
 - **True Portable Mode & Safe Upgrades:** Place an empty `portable.flag` file (or an existing `profiles.toml`) next to `AntiPod.exe` to store all profiles, settings, and `state.json` locally in the application folder without touching `%APPDATA%`. To upgrade to a new release, replace **only `AntiPod.exe`** and keep `portable.flag`, `profiles.toml`, `state.json`, and `AntiPodProfiles/` untouched.
 - **System Tray Integration:** Closing the main window minimizes AntiPod to the Windows system tray (with guaranteed icon initialization and minimized-window restore on click), allowing one-click profile launch/stop with live RAM usage, stopping all instances at once, and toggling Windows startup (`--minimized`).
-- **About (`ⓘ`) & Update Checker:** Clean dark interface displaying the live build version, license, repository link, and built-in GitHub release update checking.
+- **About (`ⓘ`) & 1-Click Self-Update:** Clean dark slate interface displaying live build version, license, repository link, GitHub release update checking, and **1-click self-update** for portable `AntiPod.exe`.
+- **Clean Exit & Optional Hide-to-Tray:** Clicking `×` closes AntiPod cleanly without leaving background processes; a dedicated **To Tray** header button minimizes to the system tray on demand.
 
 </details>
 
@@ -137,16 +138,29 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>8. v3 Shell, Workspaces, Proxy Pool, Branch Copy &amp; 1-Click Antigravity Update (`v3.0.0`)</b></summary>
+<br>
+
+- **New `v3 Shell` Workspace:** Clean dark-slate UI with a Top Bar (`Ctrl+K` Command Palette, global health indicator, `To Tray` button) and left navigation rail (**Workspaces**, **Engines**, **Proxy Pool**, **Memory**, **Store preview**, **Activity**, **Settings**).
+- **Workspaces View:** Pin project folders with dedicated `antipod-memory` scopes and auto-discover workspace paths from your profiles with 1-click launch/focus.
+- **Named Proxy Pool (`Proxies`):** Store, annotate, and batch-test reusable proxies in a central pool; when creating or editing a profile, choose **Pick from Pool** or **Manual Entry**, with automatic shared-proxy conflict warnings and retry on test timeouts.
+- **Profile Tags, 5h Activity Stats & Hotkeys:** Assign comma-separated `#tags` for 1-click filtering, view per-profile conversation counts and 5-hour activity steps, use **`Ctrl+1..9`** to focus or launch profiles, and enable background proxy/crash monitoring.
+- **Physical Branch Copy & 1-Click Antigravity Updater:** Copy full conversation folders (`brain`, renamed titles from `annotations/*.pbtxt`, and `conversation_summaries.db` entries with `app_data_dir` rewrite) between profiles, plus a **1-click Antigravity Update** button (kills locking processes, rolls back the RU patch, and launches the pending installer).
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v2.3.2-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.0.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
-4. *(For Antidetect Browser users)* In **Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.
-5. In **Add or Update Profile**, enter a profile name, select `IDE` or `Standalone App`, bind an antidetect profile (or pick a custom `.exe` browser), enter and verify your proxy with **Test Proxy**, and click **Save**.
-6. Click the browser button to open the browser profile, then click **Launch** to start an isolated Google Antigravity instance. Use **Focus** on any running card to jump straight to its window.
+4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.
+5. *(Optional)* Add reusable proxies in **Proxies** (**Proxy Pool**) and test them.
+6. In **Engines → + Profile**, enter a profile name, choose `IDE` or `Standalone App`, bind an antidetect profile (or pick a custom `.exe` browser), pick a proxy from the pool or enter one manually, add optional tags, and click **Save**.
+7. Click **Launch** to start an isolated Google Antigravity instance (`Ctrl+1..9` for quick focus/launch, `Ctrl+K` for Command Palette).
 
 ---
 
