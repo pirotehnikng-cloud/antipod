@@ -265,6 +265,9 @@ interface AgentTask {
   assigned_to: string;
   branch_name: string;
   result_summary: string;
+  role_tag: string;
+  claimed_files: string;
+  pipeline_next: string;
   created_at: number;
   updated_at: number;
 }
@@ -276,6 +279,40 @@ interface WorktreeEntryInfo {
   is_main: boolean;
   dirty_files: number;
   ahead_commits: number;
+  changed_files: string[];
+}
+
+interface FileOverlapInfo {
+  file: string;
+  branches: string[];
+}
+
+interface WorktreeOverlapReport {
+  worktrees: WorktreeEntryInfo[];
+  overlaps: FileOverlapInfo[];
+}
+
+interface ProjectBrief {
+  scope: string;
+  goal: string;
+  rules: string;
+  updated_at: number;
+}
+
+interface TeamEvent {
+  id: number;
+  actor: string;
+  action: string;
+  details: string;
+  created_at: number;
+}
+
+interface FileLockInfo {
+  task_id: number;
+  task_title: string;
+  assigned_to: string;
+  branch_name: string;
+  files: string[];
 }
 
 interface SnapshotInfo {
@@ -320,7 +357,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.3.0");
+  const [appVersion, setAppVersion] = useState("3.4.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -402,17 +439,28 @@ export default function App() {
   const [newSkillPerms, setNewSkillPerms] = useState<string[]>(["Файлы"]);
 
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
+  const [teamTab, setTeamTab] = useState<"board" | "branches" | "pipeline">("board");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskScope, setTaskScope] = useState("global");
   const [taskBranch, setTaskBranch] = useState("");
   const [taskDesc, setTaskDesc] = useState("");
+  const [taskRole, setTaskRole] = useState<"arch" | "code" | "review">("code");
+  const [taskFiles, setTaskFiles] = useState("");
+  const [taskPipelineNext, setTaskPipelineNext] = useState("");
   const [taskAssignee, setTaskAssignee] = useState("");
   const [taskSummaryDrafts, setTaskSummaryDrafts] = useState<Record<number, string>>({});
 
   const [wtRepoPath, setWtRepoPath] = useState("");
   const [worktrees, setWorktrees] = useState<WorktreeEntryInfo[]>([]);
+  const [wtOverlaps, setWtOverlaps] = useState<FileOverlapInfo[]>([]);
   const [wtLoading, setWtLoading] = useState(false);
   const [wtRemoveAfterMerge, setWtRemoveAfterMerge] = useState(true);
+
+  const [teamEvents, setTeamEvents] = useState<TeamEvent[]>([]);
+  const [fileLocks, setFileLocks] = useState<FileLockInfo[]>([]);
+  const [briefGoal, setBriefGoal] = useState("");
+  const [briefRules, setBriefRules] = useState("");
+  const [showBriefEditor, setShowBriefEditor] = useState(false);
 
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [snapReason, setSnapReason] = useState("");
@@ -498,6 +546,8 @@ export default function App() {
         storeList,
         taskList,
         snapList,
+        eventList,
+        lockList,
       ] = await Promise.all([
         invoke<ProfileStatus[]>("list_profiles"),
         invoke<boolean>("get_autostart"),
@@ -509,12 +559,16 @@ export default function App() {
         invoke<StoreCatalogEntry[]>("list_store_items"),
         invoke<AgentTask[]>("list_agent_tasks", { scope: null, status: null }),
         invoke<SnapshotInfo[]>("list_config_snapshots"),
+        invoke<TeamEvent[]>("list_team_events", { limit: 30 }),
+        invoke<FileLockInfo[]>("list_file_locks", { scope: null }),
       ]);
       setProxyPool(poolList);
       setWorkspaces(wsList);
       setStoreItems(storeList);
       setAgentTasks(taskList);
       setSnapshots(snapList);
+      setTeamEvents(eventList);
+      setFileLocks(lockList);
       if (!wtRepoPath && list.length > 0) {
         setWtRepoPath(list[0].default_project);
       }
@@ -1450,6 +1504,81 @@ export default function App() {
     }
   }
 
+  function quotaPercent5h(p: ProfileStatus): number {
+    return Math.min(100, Math.round(((p.recent_turns_5h ?? 0) / 45) * 100));
+  }
+
+  function suggestedRoleLabel(p: ProfileStatus): string {
+    switch (p.engine) {
+      case "opencode":
+      case "codex":
+        return "Кодер (рутина)";
+      case "claude_code":
+        return "Ревью и QA";
+      case "cursor":
+        return "Рефакторинг";
+      case "custom_cli":
+        return "CLI-воркер";
+      default:
+        return "Архитектор";
+    }
+  }
+
+  function pickBestProfileForRole(roleTag: string): ProfileStatus | null {
+    if (profiles.length === 0) return null;
+    const byQuota = [...profiles].sort(
+      (a, b) => (a.recent_turns_5h ?? 0) - (b.recent_turns_5h ?? 0)
+    );
+    if (roleTag === "code") {
+      return (
+        byQuota.find(
+          (p) => p.engine === "opencode" || p.engine === "codex"
+        ) ?? byQuota[0]
+      );
+    }
+    if (roleTag === "review") {
+      return (
+        byQuota.find((p) => p.engine === "claude_code") ??
+        byQuota.find((p) => p.name !== taskAssignee) ??
+        byQuota[0]
+      );
+    }
+    return (
+      byQuota.find((p) => (p.engine ?? "antigravity") === "antigravity") ??
+      byQuota[0]
+    );
+  }
+
+  async function handleLoadBrief(scopeOverride?: string) {
+    const sc = (scopeOverride ?? taskScope).trim() || "global";
+    try {
+      const b = await invoke<ProjectBrief | null>("get_project_brief", {
+        scope: sc,
+      });
+      setBriefGoal(b?.goal ?? "");
+      setBriefRules(b?.rules ?? "");
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleSaveProjectBrief(e: FormEvent) {
+    e.preventDefault();
+    const sc = taskScope.trim() || "global";
+    try {
+      await invoke("save_project_brief", {
+        scope: sc,
+        goal: briefGoal,
+        rules: briefRules,
+      });
+      setStatusMsg(`Брифинг проекта [${sc}] сохранён для всех агентов`);
+      setShowBriefEditor(false);
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка сохранения брифинга: ${String(err)}`);
+    }
+  }
+
   async function handleCreateAgentTask(e: FormEvent) {
     e.preventDefault();
     if (!taskTitle.trim()) return;
@@ -1459,29 +1588,80 @@ export default function App() {
         title: taskTitle.trim(),
         description: taskDesc.trim(),
         branchName: taskBranch.trim(),
+        roleTag: taskRole,
+        claimedFiles: taskFiles.trim() || null,
+        pipelineNext: taskPipelineNext.trim() || null,
       });
       setTaskTitle("");
       setTaskDesc("");
       setTaskBranch("");
-      setStatusMsg("Задача добавлена в командную очередь");
+      setTaskFiles("");
+      setTaskPipelineNext("");
+      setStatusMsg("Задача добавлена в командную доску");
       await refresh();
     } catch (err) {
       setStatusMsg(`Ошибка создания задачи: ${String(err)}`);
     }
   }
 
-  async function handleClaimAgentTask(id: number) {
-    const who = taskAssignee.trim() || profiles[0]?.name || "agent";
+  async function handleClaimAgentTask(
+    id: number,
+    assigneeOverride?: string
+  ) {
+    const who =
+      assigneeOverride || taskAssignee.trim() || profiles[0]?.name || "agent";
     try {
       await invoke("claim_agent_task", {
         id,
         assignee: who,
         branchName: `antipod/${who}`,
+        claimedFiles: null,
       });
       setStatusMsg(`Задача #${id} закреплена за "${who}"`);
       await refresh();
     } catch (err) {
       setStatusMsg(`Не удалось взять задачу #${id}: ${String(err)}`);
+    }
+  }
+
+  async function handleAutoDistributeTasks() {
+    const open = agentTasks.filter((t) => t.status === "open");
+    if (open.length === 0) {
+      setStatusMsg("В очереди нет открытых задач для распределения");
+      return;
+    }
+    let assigned = 0;
+    for (const t of open) {
+      const best = pickBestProfileForRole(t.role_tag || "code");
+      if (!best) break;
+      try {
+        await invoke("claim_agent_task", {
+          id: t.id,
+          assignee: best.name,
+          branchName: t.branch_name || `antipod/${best.name}`,
+          claimedFiles: null,
+        });
+        assigned += 1;
+      } catch {
+        // skip conflicting
+      }
+    }
+    setStatusMsg(
+      `Авто-роутер распределил задач: ${assigned} с учётом ролей и нагрузки 5ч`
+    );
+    await refresh();
+  }
+
+  async function handleMoveTaskStage(id: number, status: string, note?: string) {
+    try {
+      await invoke("move_agent_task_stage", {
+        id,
+        status,
+        note: note ?? null,
+      });
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`Ошибка смены этапа задачи #${id}: ${String(err)}`);
     }
   }
 
@@ -1515,11 +1695,15 @@ export default function App() {
     if (!targetPath) return;
     setWtLoading(true);
     try {
-      const list = await invoke<WorktreeEntryInfo[]>("list_project_worktrees", {
-        repoPath: targetPath,
-      });
-      setWorktrees(list);
-      if (list.length === 0) {
+      const report = await invoke<WorktreeOverlapReport>(
+        "inspect_project_worktrees",
+        {
+          repoPath: targetPath,
+        }
+      );
+      setWorktrees(report.worktrees);
+      setWtOverlaps(report.overlaps);
+      if (report.worktrees.length === 0) {
         setStatusMsg("В выбранной папке не найден Git-репозиторий");
       }
     } catch (err) {
@@ -2388,11 +2572,12 @@ export default function App() {
               className={`v3-nav-item ${v3Section === "team" ? "active" : ""}`}
               onClick={() => {
                 handleSelectSection("team");
+                void handleLoadBrief(taskScope);
                 if (wtRepoPath.trim()) {
                   void handleLoadWorktrees(wtRepoPath);
                 }
               }}
-              title="Очередь задач агентов (task_*) и управление Git Worktree / Merge"
+              title="Команда 2.0: слоты агентов, Kanban задач, граф Git Worktree и светофор файлов"
             >
               <span>Команда</span>
               <span className="v3-nav-count">
@@ -3034,23 +3219,40 @@ export default function App() {
             </>
           )}
 
-          {/* 4. TEAM & WORKTREE MERGE SECTION (STAGE 4) */}
+          {/* 4. TEAM 2.0 ORCHESTRATOR (SQUAD, KANBAN, WORKTREE SVG & FILE GUARD) */}
           {v3Section === "team" && (
             <>
               <div className="v3-section-head">
                 <div>
-                  <h2>Режим «Команда» и Git Worktree</h2>
+                  <h2>Команда 2.0 — Оркестратор агентов</h2>
                   <p className="v3-section-sub">
-                    Общая очередь задач в <code>antipod-memory</code> MCP (
-                    <code>task_create</code> / <code>task_claim</code> /{" "}
-                    <code>task_done</code>) и слияние веток <code>git worktree</code>
+                    Баланс квот 5ч, Kanban-очередь MCP (<code>agent_tasks</code>),
+                    граф <code>Git Worktree</code> и светофор конфликтов файлов
                   </p>
                 </div>
                 <div className="toolbar">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => void handleAutoDistributeTasks()}
+                    title="Назначить открытые задачи свободным аккаунтам с минимальной нагрузкой за 5ч"
+                  >
+                    ⚡ Авто-распределить
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleLoadBrief(taskScope);
+                      setShowBriefEditor((v) => !v);
+                    }}
+                    title="Закреплённые цель и правила проекта (передаются агентам через MCP project_brief_get)"
+                  >
+                    Брифинг проекта
+                  </button>
                   <select
                     value={taskAssignee}
                     onChange={(e) => setTaskAssignee(e.target.value)}
-                    title="Активный профиль для взятия и завершения задач"
+                    title="Профиль по умолчанию для ручных действий"
                   >
                     {profiles.map((p) => (
                       <option key={p.name} value={p.name}>
@@ -3061,227 +3263,647 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="panel-box">
-                <h3>Очередь задач для параллельных агентов</h3>
-                <form onSubmit={handleCreateAgentTask}>
-                  <div className="form-row">
-                    <input
-                      type="text"
-                      value={taskTitle}
-                      onChange={(e) => setTaskTitle(e.target.value)}
-                      placeholder="Название задачи (например: Написать unit-тесты для прокси)"
-                      required
-                    />
-                    <input
-                      type="text"
-                      value={taskScope}
-                      onChange={(e) => setTaskScope(e.target.value)}
-                      placeholder="Проект / scope (global)"
-                    />
-                    <input
-                      type="text"
-                      value={taskBranch}
-                      onChange={(e) => setTaskBranch(e.target.value)}
-                      placeholder="Ветка (опционально)"
-                    />
-                  </div>
-                  <div className="form-row" style={{ marginTop: 8 }}>
-                    <input
-                      type="text"
-                      value={taskDesc}
-                      onChange={(e) => setTaskDesc(e.target.value)}
-                      placeholder="Критерии приёмки и целевые файлы..."
-                    />
-                    <button type="submit" className="btn-primary">
-                      + В очередь задач
+              {(showBriefEditor || briefGoal.trim() !== "") && (
+                <div className="panel-box" style={{ padding: "12px 14px" }}>
+                  <div className="card-head" style={{ marginBottom: showBriefEditor ? 8 : 0 }}>
+                    <div>
+                      <strong>Брифинг проекта [{taskScope || "global"}]</strong>
+                      {!showBriefEditor && briefGoal && (
+                        <span className="card-path" style={{ marginLeft: 8 }}>
+                          Цель: {briefGoal}
+                          {briefRules ? ` · Правила: ${briefRules}` : ""}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setShowBriefEditor((v) => !v)}
+                    >
+                      {showBriefEditor ? "Свернуть" : "Редактировать"}
                     </button>
                   </div>
-                </form>
+                  {showBriefEditor && (
+                    <form onSubmit={handleSaveProjectBrief} className="form-grid" style={{ gap: 8 }}>
+                      <div className="form-row">
+                        <input
+                          type="text"
+                          value={taskScope}
+                          onChange={(e) => {
+                            setTaskScope(e.target.value);
+                            void handleLoadBrief(e.target.value);
+                          }}
+                          placeholder="Scope проекта (global / antipod)"
+                          style={{ maxWidth: 200 }}
+                        />
+                        <input
+                          type="text"
+                          value={briefGoal}
+                          onChange={(e) => setBriefGoal(e.target.value)}
+                          placeholder="Главная цель проекта (доступна агентам через project_brief_get)..."
+                        />
+                      </div>
+                      <div className="form-row">
+                        <input
+                          type="text"
+                          value={briefRules}
+                          onChange={(e) => setBriefRules(e.target.value)}
+                          placeholder="Правила, стек и ограничения (например: Rust без unwrap, минимальные правки)..."
+                        />
+                        <button type="submit" className="btn-primary">
+                          Сохранить брифинг
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
 
-                <div className="log-list" style={{ marginTop: 10 }}>
-                  {agentTasks.length === 0 ? (
-                    <div>
-                      Задач пока нет. Создайте задачу здесь или через MCP-инструмент{" "}
-                      <code>task_create</code> в любом агенте.
-                    </div>
-                  ) : (
-                    agentTasks.map((t) => (
-                      <div key={t.id} className="search-hit">
-                        <div className="card-head">
-                          <div>
-                            <strong>
-                              #{t.id} [{t.scope}] {t.title}
-                            </strong>{" "}
-                            {t.branch_name && (
-                              <span className="card-path">({t.branch_name})</span>
-                            )}
-                          </div>
-                          <span
-                            className={
-                              t.status === "done"
-                                ? "pill running"
-                                : t.status === "claimed"
-                                ? "pill warn"
-                                : "pill stopped"
-                            }
-                          >
-                            {t.status === "open"
-                              ? "Открыта"
-                              : t.status === "claimed"
-                              ? `В работе: ${t.assigned_to}`
-                              : `Готово (${t.assigned_to})`}
+              {/* Live Agent Slots */}
+              <div className="squad-grid">
+                {profiles.map((p) => {
+                  const pct = quotaPercent5h(p);
+                  const isRunning = p.pid !== null;
+                  const activeTasks = agentTasks.filter(
+                    (t) =>
+                      t.assigned_to === p.name &&
+                      (t.status === "claimed" || t.status === "review")
+                  );
+                  return (
+                    <div
+                      key={`sq-${p.name}`}
+                      className={`squad-card ${isRunning ? "active" : ""}`}
+                    >
+                      <div className="card-head">
+                        <div className="card-title">
+                          <span className="engine-badge">
+                            {engineBadge(p.engine ?? "antigravity")}
                           </span>
+                          <strong>{p.name}</strong>
                         </div>
-                        {t.description && (
-                          <div className="card-sub">{t.description}</div>
-                        )}
-                        {t.result_summary && (
-                          <div className="proxy-badge ok" style={{ marginTop: 4 }}>
-                            Итог: {t.result_summary}
+                        <span className={isRunning ? "pill running" : "pill stopped"}>
+                          {isRunning ? "В сети" : "Свободен"}
+                        </span>
+                      </div>
+                      <div className="store-meta-row">
+                        <span>{suggestedRoleLabel(p)}</span>
+                        <span>Задач: {activeTasks.length}</span>
+                      </div>
+                      <div className="store-meta-row">
+                        <span>Активность 5ч ({p.recent_turns_5h} шагов)</span>
+                        <span>{pct}%</span>
+                      </div>
+                      <div className="quota-track">
+                        <div
+                          className={`quota-fill ${
+                            pct >= 75 ? "high" : pct >= 45 ? "warn" : ""
+                          }`}
+                          style={{ width: `${Math.max(4, pct)}%` }}
+                        />
+                      </div>
+                      <div className="card-actions" style={{ marginTop: 2 }}>
+                        <button
+                          type="button"
+                          className={isRunning ? "btn-primary" : undefined}
+                          onClick={() =>
+                            isRunning ? handleFocus(p.name) : handleLaunch(p.name)
+                          }
+                        >
+                          {isRunning ? "Фокус" : "Запуск"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost"
+                          onClick={() => handleOpenHandoff(p.name)}
+                        >
+                          Эстафета
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="store-pills" style={{ marginTop: 4 }}>
+                <button
+                  type="button"
+                  className={`store-pill ${teamTab === "board" ? "active" : ""}`}
+                  onClick={() => setTeamTab("board")}
+                >
+                  1. Kanban-доска ({agentTasks.length})
+                </button>
+                <button
+                  type="button"
+                  className={`store-pill ${teamTab === "branches" ? "active" : ""}`}
+                  onClick={() => {
+                    setTeamTab("branches");
+                    if (wtRepoPath.trim()) {
+                      void handleLoadWorktrees(wtRepoPath);
+                    }
+                  }}
+                >
+                  2. Граф Worktree и Светофор ({wtOverlaps.length} конфл.)
+                </button>
+                <button
+                  type="button"
+                  className={`store-pill ${teamTab === "pipeline" ? "active" : ""}`}
+                  onClick={() => setTeamTab("pipeline")}
+                >
+                  3. Конвейер эстафеты и Лента ({teamEvents.length})
+                </button>
+              </div>
+
+              {teamTab === "board" && (
+                <>
+                  <div className="panel-box">
+                    <form onSubmit={handleCreateAgentTask}>
+                      <div className="form-row">
+                        <input
+                          type="text"
+                          value={taskTitle}
+                          onChange={(e) => setTaskTitle(e.target.value)}
+                          placeholder="Новая подзадача для команды..."
+                          required
+                        />
+                        <select
+                          value={taskRole}
+                          onChange={(e) =>
+                            setTaskRole(
+                              e.target.value as "arch" | "code" | "review"
+                            )
+                          }
+                          style={{ maxWidth: 190 }}
+                        >
+                          <option value="arch">Роль: Архитектура</option>
+                          <option value="code">Роль: Код / Рутина</option>
+                          <option value="review">Роль: Ревью / Тесты</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={taskScope}
+                          onChange={(e) => setTaskScope(e.target.value)}
+                          placeholder="Проект (global)"
+                          style={{ maxWidth: 150 }}
+                        />
+                      </div>
+                      <div className="form-row" style={{ marginTop: 8 }}>
+                        <input
+                          type="text"
+                          value={taskDesc}
+                          onChange={(e) => setTaskDesc(e.target.value)}
+                          placeholder="Критерии приёмки..."
+                        />
+                        <input
+                          type="text"
+                          value={taskFiles}
+                          onChange={(e) => setTaskFiles(e.target.value)}
+                          placeholder="Бронь файлов (напр.: src/App.tsx)"
+                        />
+                        <input
+                          type="text"
+                          value={taskBranch}
+                          onChange={(e) => setTaskBranch(e.target.value)}
+                          placeholder="Ветка (опц.)"
+                          style={{ maxWidth: 150 }}
+                        />
+                        <input
+                          type="text"
+                          value={taskPipelineNext}
+                          onChange={(e) => setTaskPipelineNext(e.target.value)}
+                          placeholder="Передать далее -> (профиль)"
+                          style={{ maxWidth: 175 }}
+                        />
+                        <button type="submit" className="btn-primary">
+                          + Добавить
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="kanban-grid">
+                    {(
+                      [
+                        ["open", "Очередь"],
+                        ["claimed", "В работе"],
+                        ["review", "Ревью / Merge"],
+                        ["done", "Готово"],
+                      ] as [string, string][]
+                    ).map(([colStatus, colLabel]) => {
+                      const items = agentTasks.filter(
+                        (t) => t.status === colStatus
+                      );
+                      return (
+                        <div className="kanban-col" key={colStatus}>
+                          <div className="kanban-col-head">
+                            <span>{colLabel}</span>
+                            <span className="v3-nav-count">{items.length}</span>
                           </div>
-                        )}
-                        <div className="card-actions" style={{ marginTop: 6 }}>
-                          {t.status === "open" && (
-                            <button
-                              type="button"
-                              className="btn-primary"
-                              onClick={() => void handleClaimAgentTask(t.id)}
-                            >
-                              Взять в работу ({taskAssignee || "agent"})
-                            </button>
+                          {items.length === 0 ? (
+                            <div className="card-path" style={{ padding: "12px 4px" }}>
+                              Пусто
+                            </div>
+                          ) : (
+                            items.map((t) => {
+                              const suggested = pickBestProfileForRole(
+                                t.role_tag || "code"
+                              );
+                              return (
+                                <div className="kanban-card" key={t.id}>
+                                  <div className="card-head">
+                                    <strong>
+                                      #{t.id} {t.title}
+                                    </strong>
+                                    <span className="perm-chip">
+                                      {t.role_tag || "code"}
+                                    </span>
+                                  </div>
+                                  <div className="store-meta-row">
+                                    <span>
+                                      {t.assigned_to
+                                        ? `Агент: ${t.assigned_to}`
+                                        : `Scope: ${t.scope}`}
+                                    </span>
+                                    {t.branch_name && <code>{t.branch_name}</code>}
+                                  </div>
+                                  {t.description && (
+                                    <div className="card-sub">{t.description}</div>
+                                  )}
+                                  {t.claimed_files && (
+                                    <div className="card-path">
+                                      Бронь: {t.claimed_files}
+                                    </div>
+                                  )}
+                                  {t.result_summary && (
+                                    <div className="proxy-badge ok">
+                                      {t.result_summary}
+                                    </div>
+                                  )}
+                                  {colStatus !== "done" && (
+                                    <input
+                                      type="text"
+                                      value={taskSummaryDrafts[t.id] ?? ""}
+                                      onChange={(e) =>
+                                        setTaskSummaryDrafts((prev) => ({
+                                          ...prev,
+                                          [t.id]: e.target.value,
+                                        }))
+                                      }
+                                      placeholder="Итог / комментарий..."
+                                      style={{ fontSize: 11.5, padding: "4px 7px" }}
+                                    />
+                                  )}
+                                  <div className="card-actions">
+                                    {colStatus === "open" && (
+                                      <button
+                                        type="button"
+                                        className="btn-primary"
+                                        onClick={() =>
+                                          void handleClaimAgentTask(
+                                            t.id,
+                                            suggested?.name
+                                          )
+                                        }
+                                        title={
+                                          suggested
+                                            ? `Назначить оптимальному профилю: ${suggested.name}`
+                                            : "Взять в работу"
+                                        }
+                                      >
+                                        Взять ({suggested?.name ?? taskAssignee})
+                                      </button>
+                                    )}
+                                    {colStatus === "claimed" && (
+                                      <button
+                                        type="button"
+                                        className="btn-primary"
+                                        onClick={() =>
+                                          void handleMoveTaskStage(
+                                            t.id,
+                                            "review",
+                                            taskSummaryDrafts[t.id]
+                                          )
+                                        }
+                                      >
+                                        На ревью →
+                                      </button>
+                                    )}
+                                    {(colStatus === "claimed" ||
+                                      colStatus === "review") && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          void handleCompleteAgentTask(t.id)
+                                        }
+                                      >
+                                        Готово ✓
+                                      </button>
+                                    )}
+                                    {(t.pipeline_next || t.assigned_to) && (
+                                      <button
+                                        type="button"
+                                        className="btn-ghost"
+                                        onClick={() => {
+                                          if (t.pipeline_next) {
+                                            setHandoffTargetProfile(t.pipeline_next);
+                                          }
+                                          void handleOpenHandoff(
+                                            t.assigned_to ||
+                                              taskAssignee ||
+                                              profiles[0]?.name ||
+                                              ""
+                                          );
+                                        }}
+                                        title="Передать эстафету следующему профилю"
+                                      >
+                                        Эстафета
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn-ghost"
+                                      onClick={() =>
+                                        void handleDeleteAgentTask(t.id)
+                                      }
+                                    >
+                                      ×
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })
                           )}
-                          {t.status !== "done" && (
-                            <>
-                              <input
-                                type="text"
-                                style={{ maxWidth: 260 }}
-                                value={taskSummaryDrafts[t.id] ?? ""}
-                                onChange={(e) =>
-                                  setTaskSummaryDrafts((prev) => ({
-                                    ...prev,
-                                    [t.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="Короткий итог выполнения..."
-                              />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {teamTab === "branches" && (
+                <div className="panel-box">
+                  <h3>Топология Git Worktree, Светофор файлов и Merge</h3>
+                  <div className="form-row">
+                    <select
+                      value={wtRepoPath}
+                      onChange={(e) => {
+                        setWtRepoPath(e.target.value);
+                        void handleLoadWorktrees(e.target.value);
+                      }}
+                    >
+                      <option value="">-- Выберите проект --</option>
+                      {combinedWorkspaces.map((ws) => (
+                        <option key={ws.path} value={ws.path}>
+                          {ws.name} — {ws.path}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={wtRepoPath}
+                      onChange={(e) => setWtRepoPath(e.target.value)}
+                      placeholder="Путь к Git-репозиторию"
+                    />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => void handleLoadWorktrees()}
+                      disabled={!wtRepoPath.trim() || wtLoading}
+                    >
+                      {wtLoading ? "Сканирование..." : "Проверить ветки"}
+                    </button>
+                  </div>
+
+                  {/* SVG Topology */}
+                  {worktrees.length > 0 && (
+                    <div className="wt-svg-wrap" style={{ marginTop: 10 }}>
+                      <svg
+                        viewBox={`0 0 680 ${Math.max(110, 44 + worktrees.length * 44)}`}
+                        style={{ width: "100%", minWidth: 480, height: "auto" }}
+                      >
+                        <line
+                          x1="36"
+                          y1="30"
+                          x2="635"
+                          y2="30"
+                          stroke="#64748b"
+                          strokeWidth="3"
+                          strokeDasharray="5 4"
+                        />
+                        <circle cx="62" cy="30" r="6" fill="#22c55e" />
+                        <circle cx="595" cy="30" r="6" fill="#22c55e" />
+                        <text
+                          x="45"
+                          y="18"
+                          fill="#e2e8f0"
+                          fontSize="12"
+                          fontWeight="600"
+                        >
+                          {worktrees.find((w) => w.is_main)?.branch ?? "main"} (базовая)
+                        </text>
+                        {worktrees
+                          .filter((w) => !w.is_main)
+                          .map((wt, idx) => {
+                            const y = 76 + idx * 44;
+                            const hasConflict = wtOverlaps.some((o) =>
+                              o.branches.includes(wt.branch)
+                            );
+                            const stroke = hasConflict
+                              ? "#f59e0b"
+                              : wt.dirty_files > 0
+                              ? "#38bdf8"
+                              : "#22c55e";
+                            return (
+                              <g key={wt.path}>
+                                <path
+                                  d={`M ${95 + idx * 35} 30 C ${125 + idx * 35} 30, ${125 + idx * 35} ${y}, ${165 + idx * 35} ${y} L 520 ${y}`}
+                                  fill="none"
+                                  stroke={stroke}
+                                  strokeWidth="2.5"
+                                />
+                                <circle cx={230 + idx * 35} cy={y} r="5" fill={stroke} />
+                                <text
+                                  x={175 + idx * 35}
+                                  y={y - 8}
+                                  fill="#e2e8f0"
+                                  fontSize="12"
+                                  fontWeight="600"
+                                >
+                                  {wt.branch} · +{wt.ahead_commits} комм. · файлов:{" "}
+                                  {wt.changed_files.length}
+                                  {hasConflict ? " (пересечение!)" : ""}
+                                </text>
+                              </g>
+                            );
+                          })}
+                      </svg>
+                    </div>
+                  )}
+
+                  {/* File Overlap & Lock Guard */}
+                  {(wtOverlaps.length > 0 || fileLocks.length > 0) && (
+                    <div className="overlap-box" style={{ marginTop: 10 }}>
+                      <strong>Светофор пересечения файлов и бронь агентов:</strong>
+                      {wtOverlaps.map((ov) => (
+                        <div key={ov.file}>
+                          ⚠ <code>{ov.file}</code> изменён сразу в ветках:{" "}
+                          <strong>{ov.branches.join(", ")}</strong> — влейте первую
+                          ветку и обновите вторую перед Merge.
+                        </div>
+                      ))}
+                      {fileLocks.map((lk) => (
+                        <div key={lk.task_id}>
+                          🔒 Задача #{lk.task_id} ({lk.assigned_to}):{" "}
+                          <code>{lk.files.join(", ")}</code>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="form-row" style={{ marginTop: 8 }}>
+                    <label className="toggle">
+                      <input
+                        type="checkbox"
+                        checked={wtRemoveAfterMerge}
+                        onChange={(e) => setWtRemoveAfterMerge(e.target.checked)}
+                      />
+                      <span>Удалять worktree и ветку после успешного Merge</span>
+                    </label>
+                  </div>
+
+                  <div className="log-list" style={{ marginTop: 10 }}>
+                    {worktrees.length === 0 ? (
+                      <div>
+                        Нет активных worktree (выберите Git-репозиторий и нажмите
+                        «Проверить ветки»).
+                      </div>
+                    ) : (
+                      worktrees.map((wt) => (
+                        <div key={wt.path} className="search-hit">
+                          <div className="card-head">
+                            <div>
+                              <strong>{wt.branch}</strong>{" "}
+                              <span className="card-path">[{wt.head}]</span>{" "}
+                              {wt.is_main && (
+                                <span className="pill stopped">Основной</span>
+                              )}
+                            </div>
+                            <div>
+                              {wt.dirty_files > 0 && (
+                                <span className="pill warn">
+                                  Несохранённых: {wt.dirty_files}
+                                </span>
+                              )}{" "}
+                              {!wt.is_main && (
+                                <span className="pill running">
+                                  +{wt.ahead_commits} комм. · {wt.changed_files.length} файл.
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="card-path">{wt.path}</div>
+                          {wt.changed_files.length > 0 && (
+                            <div className="store-perms" style={{ marginTop: 4 }}>
+                              {wt.changed_files.slice(0, 8).map((cf) => (
+                                <span key={cf} className="perm-chip">
+                                  {cf}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {!wt.is_main && (
+                            <div className="card-actions" style={{ marginTop: 6 }}>
                               <button
                                 type="button"
-                                onClick={() => void handleCompleteAgentTask(t.id)}
+                                className="btn-primary"
+                                disabled={busy || wt.dirty_files > 0}
+                                onClick={() => void handleMergeWorktree(wt)}
                               >
-                                Завершить
+                                Merge «{wt.branch}» в основную
                               </button>
-                            </>
+                            </div>
                           )}
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick={() => void handleDeleteAgentTask(t.id)}
-                          >
-                            Удалить
-                          </button>
                         </div>
-                      </div>
-                    ))
-                  )}
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="panel-box">
-                <h3>Изоляция Git Worktree и Merge веток агентов</h3>
-                <div className="form-row">
-                  <select
-                    value={wtRepoPath}
-                    onChange={(e) => {
-                      setWtRepoPath(e.target.value);
-                      void handleLoadWorktrees(e.target.value);
-                    }}
-                  >
-                    <option value="">-- Выберите проект --</option>
-                    {combinedWorkspaces.map((ws) => (
-                      <option key={ws.path} value={ws.path}>
-                        {ws.name} — {ws.path}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={wtRepoPath}
-                    onChange={(e) => setWtRepoPath(e.target.value)}
-                    placeholder="Путь к Git-репозиторию"
-                  />
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={() => void handleLoadWorktrees()}
-                    disabled={!wtRepoPath.trim() || wtLoading}
-                  >
-                    {wtLoading ? "Загрузка..." : "Показать worktree"}
-                  </button>
-                </div>
-                <div className="form-row" style={{ marginTop: 8 }}>
-                  <label className="toggle">
-                    <input
-                      type="checkbox"
-                      checked={wtRemoveAfterMerge}
-                      onChange={(e) => setWtRemoveAfterMerge(e.target.checked)}
-                    />
-                    <span>Удалять worktree и ветку после успешного Merge</span>
-                  </label>
-                </div>
-
-                <div className="log-list" style={{ marginTop: 10 }}>
-                  {worktrees.length === 0 ? (
-                    <div>
-                      Нет активных worktree (или нажмите «Показать worktree» для
-                      выбранного Git-репозитория).
+              {teamTab === "pipeline" && (
+                <>
+                  <div className="panel-box">
+                    <h3>Конвейер эстафеты (автоматика стадий команды)</h3>
+                    <div className="pipeline-grid">
+                      {(
+                        [
+                          [
+                            "1. План и Бриф",
+                            agentTasks.some((t) => t.role_tag === "arch" && t.status === "claimed")
+                              ? "active"
+                              : agentTasks.some((t) => t.role_tag === "arch" && t.status === "done")
+                              ? "done"
+                              : "idle",
+                            "Задачи архитектуры и общий брифинг (project_brief_get)",
+                          ],
+                          [
+                            "2. Код в Worktree",
+                            agentTasks.some((t) => t.status === "claimed")
+                              ? "active"
+                              : agentTasks.some((t) => t.status === "review" || t.status === "done")
+                              ? "done"
+                              : "idle",
+                            `В работе: ${agentTasks.filter((t) => t.status === "claimed").length}`,
+                          ],
+                          [
+                            "3. Ревью / Проверка",
+                            agentTasks.some((t) => t.status === "review")
+                              ? "active"
+                              : agentTasks.some((t) => t.status === "done")
+                              ? "done"
+                              : "idle",
+                            `Ожидает ревью: ${agentTasks.filter((t) => t.status === "review").length}`,
+                          ],
+                          [
+                            "4. Merge в main",
+                            worktrees.some((w) => !w.is_main && w.ahead_commits > 0)
+                              ? "active"
+                              : "done",
+                            `Готовых веток: ${worktrees.filter((w) => !w.is_main && w.ahead_commits > 0).length}`,
+                          ],
+                        ] as [string, string, string][]
+                      ).map(([title, st, sub]) => (
+                        <div key={title} className={`pipeline-node ${st}`}>
+                          <strong>{title}</strong>
+                          <span className="card-path">{sub}</span>
+                        </div>
+                      ))}
                     </div>
-                  ) : (
-                    worktrees.map((wt) => (
-                      <div key={wt.path} className="search-hit">
-                        <div className="card-head">
-                          <div>
-                            <strong>{wt.branch}</strong>{" "}
-                            <span className="card-path">[{wt.head}]</span>{" "}
-                            {wt.is_main && (
-                              <span className="pill stopped">Основной</span>
-                            )}
-                          </div>
-                          <div>
-                            {wt.dirty_files > 0 && (
-                              <span className="pill warn">
-                                Несохранённых файлов: {wt.dirty_files}
+                  </div>
+
+                  <div className="panel-box">
+                    <h3>Живая лента событий команды (SQLite MCP)</h3>
+                    <div className="log-list">
+                      {teamEvents.length === 0 ? (
+                        <div>Событий пока нет.</div>
+                      ) : (
+                        teamEvents.map((ev) => (
+                          <div key={ev.id} className="search-hit">
+                            <div className="card-head">
+                              <span>
+                                <strong>{ev.actor}</strong> · <code>{ev.action}</code>:{" "}
+                                {ev.details}
                               </span>
-                            )}{" "}
-                            {!wt.is_main && (
-                              <span className="pill running">
-                                Новых коммитов: {wt.ahead_commits}
+                              <span className="card-path">
+                                {formatRelativeTime(ev.created_at)}
                               </span>
-                            )}
+                            </div>
                           </div>
-                        </div>
-                        <div className="card-path">{wt.path}</div>
-                        {!wt.is_main && (
-                          <div className="card-actions" style={{ marginTop: 6 }}>
-                            <button
-                              type="button"
-                              className="btn-primary"
-                              disabled={busy || wt.dirty_files > 0}
-                              onClick={() => void handleMergeWorktree(wt)}
-                              title={
-                                wt.dirty_files > 0
-                                  ? "Сначала закоммитьте изменения внутри worktree"
-                                  : `Выполнить git merge --no-ff ${wt.branch} в основную ветку`
-                              }
-                            >
-                              Merge «{wt.branch}» в основную
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
             </>
           )}
 

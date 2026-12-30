@@ -41,10 +41,12 @@ pub use isolation::{
 pub use mcp::{run_mcp_memory_server, sync_external_engine_mcp, sync_mcp_memory_config};
 pub use memory::{
     build_handoff_bundle, claim_agent_task, complete_agent_task, copy_conversation_to_profile,
-    create_agent_task, delete_agent_task, delete_memory, list_agent_tasks, list_memories,
-    list_profile_conversations, profile_activity_stats, reindex_profile_chats, save_memory,
-    search_chats, search_memories, AgentTask, ChatSearchHit, ConversationSummary, HandoffBundle,
-    IndexStats, MemoryCard, ProfileActivityStats,
+    create_agent_task, delete_agent_task, delete_memory, get_project_brief, list_agent_tasks,
+    list_file_locks, list_memories, list_profile_conversations, list_team_events,
+    profile_activity_stats, reindex_profile_chats, save_memory, save_project_brief,
+    search_chats, search_memories, set_agent_task_stage, AgentTask, ChatSearchHit,
+    ConversationSummary, FileLockInfo, HandoffBundle, IndexStats, MemoryCard,
+    ProfileActivityStats, ProjectBrief, TeamEvent,
 };
 pub use russian_patch::{
     apply_profile_locale, apply_russian_patch, install_vscode_ru_language_pack,
@@ -75,7 +77,10 @@ pub use snapshot::{
     create_snapshot, delete_snapshot, list_snapshots, restore_snapshot, SnapshotFileRecord,
     SnapshotInfo,
 };
-pub use worktree::{list_repo_worktrees, merge_worktree_branch, WorktreeEntryInfo};
+pub use worktree::{
+    inspect_repo_worktrees, list_repo_worktrees, merge_worktree_branch, FileOverlapInfo,
+    WorktreeEntryInfo, WorktreeOverlapReport,
+};
 
 #[derive(Debug, Error)]
 pub enum CoreError {

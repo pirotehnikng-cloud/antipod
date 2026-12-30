@@ -7,8 +7,9 @@ use serde_json::{json, Map, Value};
 
 use crate::config::EngineKind;
 use crate::memory::{
-    claim_agent_task, complete_agent_task, create_agent_task, delete_memory, list_agent_tasks,
-    list_memories, save_memory, search_chats, search_memories,
+    claim_agent_task, complete_agent_task, create_agent_task, delete_memory, get_project_brief,
+    list_agent_tasks, list_file_locks, list_memories, save_memory, save_project_brief,
+    search_chats, search_memories, set_agent_task_stage,
 };
 use crate::CoreError;
 
@@ -298,14 +299,17 @@ fn tool_definitions() -> Value {
                     "title": { "type": "string", "description": "Short task title" },
                     "description": { "type": "string", "description": "Acceptance criteria, target files, and context" },
                     "scope": { "type": "string", "description": "Project scope name or 'global'" },
-                    "branch_name": { "type": "string", "description": "Optional target git branch" }
+                    "branch_name": { "type": "string", "description": "Optional target git branch" },
+                    "role_tag": { "type": "string", "description": "Recommended role: 'arch', 'code', or 'review'" },
+                    "claimed_files": { "type": "string", "description": "Comma-separated file or folder paths to soft-lock" },
+                    "pipeline_next": { "type": "string", "description": "Optional next profile or stage after done" }
                 },
                 "required": ["title"]
             }
         },
         {
             "name": "task_list",
-            "description": "List tasks in the AntiPod shared team queue, optionally filtered by scope or status ('open', 'claimed', 'done').",
+            "description": "List tasks in the AntiPod shared team queue, optionally filtered by scope or status ('open', 'claimed', 'review', 'done').",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -323,7 +327,20 @@ fn tool_definitions() -> Value {
                 "properties": {
                     "id": { "type": "integer", "description": "Task numeric ID" },
                     "assignee": { "type": "string", "description": "Profile or agent name (defaults to ANTIPOD_PROFILE)" },
-                    "branch_name": { "type": "string", "description": "Git branch or worktree used for this task" }
+                    "branch_name": { "type": "string", "description": "Git branch or worktree used for this task" },
+                    "claimed_files": { "type": "string", "description": "Optional comma-separated files soft-locked by this task" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "task_review",
+            "description": "Move an in-progress task to 'review' stage when code is ready for QA / Merge check.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Task numeric ID" },
+                    "summary": { "type": "string", "description": "Optional diff or review note" }
                 },
                 "required": ["id"]
             }
@@ -339,6 +356,39 @@ fn tool_definitions() -> Value {
                     "assignee": { "type": "string", "description": "Optional completer name" }
                 },
                 "required": ["id", "result_summary"]
+            }
+        },
+        {
+            "name": "file_locks",
+            "description": "List files currently soft-locked by active ('claimed' / 'review') agent tasks to avoid merge conflicts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "project_brief_get",
+            "description": "Read the pinned Goal and Rules briefing for a project scope so any newly switched account has full context immediately.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": { "type": "string", "description": "Project scope name (defaults to 'global')" }
+                }
+            }
+        },
+        {
+            "name": "project_brief_set",
+            "description": "Update the pinned Goal and Rules briefing for a project scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "scope": { "type": "string" },
+                    "goal": { "type": "string" },
+                    "rules": { "type": "string" }
+                },
+                "required": ["goal"]
             }
         }
     ])
@@ -407,7 +457,18 @@ fn execute_tool(name: &str, args: &Value, profile_env: &str) -> Result<String, C
             let description = args.get("description").and_then(Value::as_str).unwrap_or("");
             let scope = args.get("scope").and_then(Value::as_str).unwrap_or("global");
             let branch = args.get("branch_name").and_then(Value::as_str).unwrap_or("");
-            let t = create_agent_task(scope, title, description, branch)?;
+            let role_tag = args.get("role_tag").and_then(Value::as_str);
+            let claimed_files = args.get("claimed_files").and_then(Value::as_str);
+            let pipeline_next = args.get("pipeline_next").and_then(Value::as_str);
+            let t = create_agent_task(
+                scope,
+                title,
+                description,
+                branch,
+                role_tag,
+                claimed_files,
+                pipeline_next,
+            )?;
             Ok(serde_json::to_string_pretty(&t)?)
         }
         "task_list" => {
@@ -432,8 +493,18 @@ fn execute_tool(name: &str, args: &Value, profile_env: &str) -> Result<String, C
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or(profile_env);
             let branch = args.get("branch_name").and_then(Value::as_str);
-            claim_agent_task(id, assignee, branch)?;
+            let files = args.get("claimed_files").and_then(Value::as_str);
+            claim_agent_task(id, assignee, branch, files)?;
             Ok(format!("Claimed task #{id} by {assignee}"))
+        }
+        "task_review" => {
+            let id = args
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| CoreError::Config("Missing integer 'id'".to_string()))?;
+            let summary = args.get("summary").and_then(Value::as_str);
+            set_agent_task_stage(id, "review", summary)?;
+            Ok(format!("Moved task #{id} to review"))
         }
         "task_done" => {
             let id = args
@@ -450,6 +521,23 @@ fn execute_tool(name: &str, args: &Value, profile_env: &str) -> Result<String, C
                 .or(Some(profile_env));
             complete_agent_task(id, assignee, summary)?;
             Ok(format!("Completed task #{id}"))
+        }
+        "file_locks" => {
+            let scope = args.get("scope").and_then(Value::as_str);
+            let locks = list_file_locks(scope)?;
+            Ok(serde_json::to_string_pretty(&locks)?)
+        }
+        "project_brief_get" => {
+            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("global");
+            let brief = get_project_brief(scope)?;
+            Ok(serde_json::to_string_pretty(&brief)?)
+        }
+        "project_brief_set" => {
+            let scope = args.get("scope").and_then(Value::as_str).unwrap_or("global");
+            let goal = args.get("goal").and_then(Value::as_str).unwrap_or("");
+            let rules = args.get("rules").and_then(Value::as_str).unwrap_or("");
+            let brief = save_project_brief(scope, goal, rules)?;
+            Ok(serde_json::to_string_pretty(&brief)?)
         }
         _ => Err(CoreError::Config(format!("Unknown tool: {name}"))),
     }

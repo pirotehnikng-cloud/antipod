@@ -48,8 +48,37 @@ pub struct AgentTask {
     pub assigned_to: String,
     pub branch_name: String,
     pub result_summary: String,
+    pub role_tag: String,
+    pub claimed_files: String,
+    pub pipeline_next: String,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectBrief {
+    pub scope: String,
+    pub goal: String,
+    pub rules: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TeamEvent {
+    pub id: i64,
+    pub actor: String,
+    pub action: String,
+    pub details: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileLockInfo {
+    pub task_id: i64,
+    pub task_title: String,
+    pub assigned_to: String,
+    pub branch_name: String,
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -144,14 +173,60 @@ fn open_db_at(path: &Path) -> Result<Connection, CoreError> {
             assigned_to TEXT NOT NULL DEFAULT '',
             branch_name TEXT NOT NULL DEFAULT '',
             result_summary TEXT NOT NULL DEFAULT '',
+            role_tag TEXT NOT NULL DEFAULT 'code',
+            claimed_files TEXT NOT NULL DEFAULT '',
+            pipeline_next TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS project_briefs (
+            scope TEXT PRIMARY KEY,
+            goal TEXT NOT NULL DEFAULT '',
+            rules TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS team_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            actor TEXT NOT NULL DEFAULT 'system',
+            action TEXT NOT NULL,
+            details TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL
         );
         "#,
     )
     .map_err(|e| CoreError::Config(format!("Ошибка инициализации схемы SQLite: {e}")))?;
 
+    let _ = conn.execute(
+        "ALTER TABLE agent_tasks ADD COLUMN role_tag TEXT NOT NULL DEFAULT 'code'",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE agent_tasks ADD COLUMN claimed_files TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE agent_tasks ADD COLUMN pipeline_next TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+
     Ok(conn)
+}
+
+fn record_team_event_conn(conn: &Connection, actor: &str, action: &str, details: &str) {
+    let ts = now_unix();
+    let _ = conn.execute(
+        "INSERT INTO team_events (actor, action, details, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            if actor.trim().is_empty() {
+                "system"
+            } else {
+                actor.trim()
+            },
+            action.trim(),
+            details.trim(),
+            ts
+        ],
+    );
 }
 
 fn open_db() -> Result<Connection, CoreError> {
@@ -434,7 +509,14 @@ pub fn save_memory_at(
         ],
     )
     .map_err(|e| CoreError::Config(format!("Ошибка сохранения памяти: {e}")))?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    record_team_event_conn(
+        &conn,
+        source_profile,
+        "memory_save",
+        &format!("#{id} [{clean_scope}] {clean_title}"),
+    );
+    Ok(id)
 }
 
 pub fn list_memories(limit: usize) -> Result<Vec<MemoryCard>, CoreError> {
@@ -542,16 +624,32 @@ pub fn create_agent_task(
     title: &str,
     description: &str,
     branch_name: &str,
+    role_tag: Option<&str>,
+    claimed_files: Option<&str>,
+    pipeline_next: Option<&str>,
 ) -> Result<AgentTask, CoreError> {
     let path = memory_db_path()?;
-    create_agent_task_at(scope, title, description, branch_name, &path)
+    create_agent_task_at(
+        scope,
+        title,
+        description,
+        branch_name,
+        role_tag,
+        claimed_files,
+        pipeline_next,
+        &path,
+    )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn create_agent_task_at(
     scope: &str,
     title: &str,
     description: &str,
     branch_name: &str,
+    role_tag: Option<&str>,
+    claimed_files: Option<&str>,
+    pipeline_next: Option<&str>,
     db_path: &Path,
 ) -> Result<AgentTask, CoreError> {
     let clean_title = title.trim();
@@ -565,15 +663,37 @@ pub fn create_agent_task_at(
     };
     let clean_desc = description.trim();
     let clean_branch = branch_name.trim();
+    let clean_role = role_tag
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("code");
+    let clean_files = claimed_files.map(str::trim).unwrap_or("");
+    let clean_next = pipeline_next.map(str::trim).unwrap_or("");
     let now = now_unix();
     let conn = open_db_at(db_path)?;
     conn.execute(
-        "INSERT INTO agent_tasks (scope, title, description, status, assigned_to, branch_name, result_summary, created_at, updated_at) \
-         VALUES (?1, ?2, ?3, 'open', '', ?4, '', ?5, ?6)",
-        params![clean_scope, clean_title, clean_desc, clean_branch, now, now],
+        "INSERT INTO agent_tasks (scope, title, description, status, assigned_to, branch_name, result_summary, role_tag, claimed_files, pipeline_next, created_at, updated_at) \
+         VALUES (?1, ?2, ?3, 'open', '', ?4, '', ?5, ?6, ?7, ?8, ?9)",
+        params![
+            clean_scope,
+            clean_title,
+            clean_desc,
+            clean_branch,
+            clean_role,
+            clean_files,
+            clean_next,
+            now,
+            now
+        ],
     )
     .map_err(|e| CoreError::Config(format!("Ошибка создания задачи: {e}")))?;
     let id = conn.last_insert_rowid();
+    record_team_event_conn(
+        &conn,
+        "команда",
+        "task_create",
+        &format!("#{id} [{clean_role}] {clean_title}"),
+    );
     Ok(AgentTask {
         id,
         scope: clean_scope.to_string(),
@@ -583,6 +703,9 @@ pub fn create_agent_task_at(
         assigned_to: String::new(),
         branch_name: clean_branch.to_string(),
         result_summary: String::new(),
+        role_tag: clean_role.to_string(),
+        claimed_files: clean_files.to_string(),
+        pipeline_next: clean_next.to_string(),
         created_at: now,
         updated_at: now,
     })
@@ -607,8 +730,8 @@ pub fn list_agent_tasks_at(
     let limit_i64 = limit.clamp(1, 200) as i64;
     let mut stmt = conn
         .prepare(
-            "SELECT id, scope, title, description, status, assigned_to, branch_name, result_summary, created_at, updated_at \
-             FROM agent_tasks ORDER BY CASE status WHEN 'claimed' THEN 0 WHEN 'open' THEN 1 ELSE 2 END, updated_at DESC, id DESC LIMIT ?1",
+            "SELECT id, scope, title, description, status, assigned_to, branch_name, result_summary, role_tag, claimed_files, pipeline_next, created_at, updated_at \
+             FROM agent_tasks ORDER BY CASE status WHEN 'claimed' THEN 0 WHEN 'review' THEN 1 WHEN 'open' THEN 2 ELSE 3 END, updated_at DESC, id DESC LIMIT ?1",
         )
         .map_err(|e| CoreError::Config(format!("Ошибка списка задач: {e}")))?;
     let rows = stmt
@@ -622,8 +745,11 @@ pub fn list_agent_tasks_at(
                 assigned_to: r.get(5)?,
                 branch_name: r.get(6)?,
                 result_summary: r.get(7)?,
-                created_at: r.get(8)?,
-                updated_at: r.get(9)?,
+                role_tag: r.get(8)?,
+                claimed_files: r.get(9)?,
+                pipeline_next: r.get(10)?,
+                created_at: r.get(11)?,
+                updated_at: r.get(12)?,
             })
         })
         .map_err(|e| CoreError::Config(format!("Ошибка чтения задач: {e}")))?;
@@ -647,15 +773,21 @@ pub fn list_agent_tasks_at(
     Ok(out)
 }
 
-pub fn claim_agent_task(id: i64, assignee: &str, branch_name: Option<&str>) -> Result<(), CoreError> {
+pub fn claim_agent_task(
+    id: i64,
+    assignee: &str,
+    branch_name: Option<&str>,
+    claimed_files: Option<&str>,
+) -> Result<(), CoreError> {
     let path = memory_db_path()?;
-    claim_agent_task_at(id, assignee, branch_name, &path)
+    claim_agent_task_at(id, assignee, branch_name, claimed_files, &path)
 }
 
 pub fn claim_agent_task_at(
     id: i64,
     assignee: &str,
     branch_name: Option<&str>,
+    claimed_files: Option<&str>,
     db_path: &Path,
 ) -> Result<(), CoreError> {
     let who = if assignee.trim().is_empty() {
@@ -664,14 +796,16 @@ pub fn claim_agent_task_at(
         assignee.trim()
     };
     let branch = branch_name.map(str::trim).unwrap_or("");
+    let files = claimed_files.map(str::trim).unwrap_or("");
     let now = now_unix();
     let conn = open_db_at(db_path)?;
     let changed = conn
         .execute(
             "UPDATE agent_tasks SET status = 'claimed', assigned_to = ?1, \
-             branch_name = CASE WHEN ?2 != '' THEN ?2 ELSE branch_name END, updated_at = ?3 \
-             WHERE id = ?4 AND status = 'open'",
-            params![who, branch, now, id],
+             branch_name = CASE WHEN ?2 != '' THEN ?2 ELSE branch_name END, \
+             claimed_files = CASE WHEN ?3 != '' THEN ?3 ELSE claimed_files END, \
+             updated_at = ?4 WHERE id = ?5 AND status = 'open'",
+            params![who, branch, files, now, id],
         )
         .map_err(|e| CoreError::Config(format!("Ошибка взятия задачи: {e}")))?;
     if changed == 0 {
@@ -689,6 +823,61 @@ pub fn claim_agent_task_at(
             ))),
         };
     }
+    record_team_event_conn(
+        &conn,
+        who,
+        "task_claim",
+        &format!(
+            "Взята задача #{id}{}",
+            if branch.is_empty() {
+                String::new()
+            } else {
+                format!(" ({branch})")
+            }
+        ),
+    );
+    Ok(())
+}
+
+pub fn set_agent_task_stage(id: i64, status: &str, note: Option<&str>) -> Result<(), CoreError> {
+    let path = memory_db_path()?;
+    set_agent_task_stage_at(id, status, note, &path)
+}
+
+pub fn set_agent_task_stage_at(
+    id: i64,
+    status: &str,
+    note: Option<&str>,
+    db_path: &Path,
+) -> Result<(), CoreError> {
+    let clean = match status.trim() {
+        "open" | "claimed" | "review" | "done" => status.trim(),
+        other => {
+            return Err(CoreError::Config(format!(
+                "Неизвестный статус задачи: '{other}'"
+            )));
+        }
+    };
+    let clean_note = note.map(str::trim).unwrap_or("");
+    let now = now_unix();
+    let conn = open_db_at(db_path)?;
+    let changed = conn
+        .execute(
+            "UPDATE agent_tasks SET status = ?1, \
+             result_summary = CASE WHEN ?2 != '' THEN ?2 ELSE result_summary END, \
+             updated_at = ?3 WHERE id = ?4",
+            params![clean, clean_note, now, id],
+        )
+        .map_err(|e| CoreError::Config(format!("Ошибка обновления стадии задачи: {e}")))?;
+    if changed == 0 {
+        return Err(CoreError::Config(format!("Задача #{id} не найдена")));
+    }
+    record_team_event_conn(
+        &conn,
+        "команда",
+        &format!("task_{clean}"),
+        &format!("Задача #{id} → {clean}"),
+    );
     Ok(())
 }
 
@@ -721,6 +910,12 @@ pub fn complete_agent_task_at(
     if changed == 0 {
         return Err(CoreError::Config(format!("Задача #{id} не найдена")));
     }
+    record_team_event_conn(
+        &conn,
+        if who.is_empty() { "команда" } else { who },
+        "task_done",
+        &format!("Задача #{id} завершена: {}", result_summary.trim()),
+    );
     Ok(())
 }
 
@@ -729,6 +924,136 @@ pub fn delete_agent_task(id: i64) -> Result<(), CoreError> {
     conn.execute("DELETE FROM agent_tasks WHERE id = ?1", params![id])
         .map_err(|e| CoreError::Config(format!("Ошибка удаления задачи: {e}")))?;
     Ok(())
+}
+
+pub fn save_project_brief(scope: &str, goal: &str, rules: &str) -> Result<ProjectBrief, CoreError> {
+    let path = memory_db_path()?;
+    save_project_brief_at(scope, goal, rules, &path)
+}
+
+pub fn save_project_brief_at(
+    scope: &str,
+    goal: &str,
+    rules: &str,
+    db_path: &Path,
+) -> Result<ProjectBrief, CoreError> {
+    let clean_scope = if scope.trim().is_empty() {
+        "global"
+    } else {
+        scope.trim()
+    };
+    let clean_goal = goal.trim();
+    let clean_rules = rules.trim();
+    let now = now_unix();
+    let conn = open_db_at(db_path)?;
+    conn.execute(
+        "INSERT INTO project_briefs (scope, goal, rules, updated_at) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(scope) DO UPDATE SET goal = excluded.goal, rules = excluded.rules, updated_at = excluded.updated_at",
+        params![clean_scope, clean_goal, clean_rules, now],
+    )
+    .map_err(|e| CoreError::Config(format!("Ошибка сохранения брифинга: {e}")))?;
+    record_team_event_conn(
+        &conn,
+        "команда",
+        "brief_update",
+        &format!("Обновлён брифинг проекта [{clean_scope}]"),
+    );
+    Ok(ProjectBrief {
+        scope: clean_scope.to_string(),
+        goal: clean_goal.to_string(),
+        rules: clean_rules.to_string(),
+        updated_at: now,
+    })
+}
+
+pub fn get_project_brief(scope: &str) -> Result<Option<ProjectBrief>, CoreError> {
+    let path = memory_db_path()?;
+    get_project_brief_at(scope, &path)
+}
+
+pub fn get_project_brief_at(scope: &str, db_path: &Path) -> Result<Option<ProjectBrief>, CoreError> {
+    let clean_scope = if scope.trim().is_empty() {
+        "global"
+    } else {
+        scope.trim()
+    };
+    let conn = open_db_at(db_path)?;
+    let row = conn
+        .query_row(
+            "SELECT scope, goal, rules, updated_at FROM project_briefs WHERE scope = ?1",
+            params![clean_scope],
+            |r| {
+                Ok(ProjectBrief {
+                    scope: r.get(0)?,
+                    goal: r.get(1)?,
+                    rules: r.get(2)?,
+                    updated_at: r.get(3)?,
+                })
+            },
+        )
+        .ok();
+    Ok(row)
+}
+
+pub fn list_team_events(limit: usize) -> Result<Vec<TeamEvent>, CoreError> {
+    let path = memory_db_path()?;
+    list_team_events_at(limit, &path)
+}
+
+pub fn list_team_events_at(limit: usize, db_path: &Path) -> Result<Vec<TeamEvent>, CoreError> {
+    let conn = open_db_at(db_path)?;
+    let limit_i64 = limit.clamp(1, 200) as i64;
+    let mut stmt = conn
+        .prepare("SELECT id, actor, action, details, created_at FROM team_events ORDER BY id DESC LIMIT ?1")
+        .map_err(|e| CoreError::Config(format!("Ошибка списка событий: {e}")))?;
+    let rows = stmt
+        .query_map(params![limit_i64], |r| {
+            Ok(TeamEvent {
+                id: r.get(0)?,
+                actor: r.get(1)?,
+                action: r.get(2)?,
+                details: r.get(3)?,
+                created_at: r.get(4)?,
+            })
+        })
+        .map_err(|e| CoreError::Config(format!("Ошибка чтения событий: {e}")))?;
+    Ok(rows.flatten().collect())
+}
+
+pub fn list_file_locks(scope: Option<&str>) -> Result<Vec<FileLockInfo>, CoreError> {
+    let path = memory_db_path()?;
+    list_file_locks_at(scope, &path)
+}
+
+pub fn list_file_locks_at(
+    scope: Option<&str>,
+    db_path: &Path,
+) -> Result<Vec<FileLockInfo>, CoreError> {
+    let tasks = list_agent_tasks_at(scope, None, 200, db_path)?;
+    let mut out = Vec::new();
+    for t in tasks {
+        if t.status != "claimed" && t.status != "review" {
+            continue;
+        }
+        let files: Vec<String> = t
+            .claimed_files
+            .split([',', ';', '\n'])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect();
+        if files.is_empty() {
+            continue;
+        }
+        out.push(FileLockInfo {
+            task_id: t.id,
+            task_title: t.title,
+            assigned_to: t.assigned_to,
+            branch_name: t.branch_name,
+            files,
+        });
+    }
+    Ok(out)
 }
 
 fn clean_transcript_text(raw: &str) -> String {
@@ -1382,20 +1707,38 @@ mod tests {
             "Написать тесты для прокси",
             "Проверить HTTP/SOCKS5",
             "antipod/opencode-1",
+            Some("code"),
+            Some("crates/antipod-core/src/proxy.rs"),
+            Some("review"),
             &db_path,
         )
         .expect("create task");
         assert_eq!(t.status, "open");
+        assert_eq!(t.role_tag, "code");
 
-        claim_agent_task_at(t.id, "opencode-1", None, &db_path).expect("claim 1");
-        assert!(claim_agent_task_at(t.id, "claude-2", None, &db_path).is_err());
+        claim_agent_task_at(t.id, "opencode-1", None, None, &db_path).expect("claim 1");
+        assert!(claim_agent_task_at(t.id, "claude-2", None, None, &db_path).is_err());
 
+        let locks = list_file_locks_at(Some("antipod"), &db_path).expect("locks");
+        assert_eq!(locks.len(), 1);
+        assert_eq!(locks[0].files[0], "crates/antipod-core/src/proxy.rs");
+
+        set_agent_task_stage_at(t.id, "review", Some("Готово к ревью"), &db_path).expect("review");
         complete_agent_task_at(t.id, Some("opencode-1"), "Все тесты зелёные", &db_path)
             .expect("complete");
         let list = list_agent_tasks_at(Some("antipod"), Some("done"), 10, &db_path).expect("list");
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].assigned_to, "opencode-1");
         assert_eq!(list[0].result_summary, "Все тесты зелёные");
+
+        let brief = save_project_brief_at("antipod", "Стабильный мульти-агент", "Без unwrap()", &db_path)
+            .expect("brief");
+        assert_eq!(brief.goal, "Стабильный мульти-агент");
+        let loaded_brief = get_project_brief_at("antipod", &db_path).expect("get brief").expect("some");
+        assert_eq!(loaded_brief.rules, "Без unwrap()");
+
+        let events = list_team_events_at(10, &db_path).expect("events");
+        assert!(events.len() >= 4);
 
         let _ = fs::remove_dir_all(&base);
     }

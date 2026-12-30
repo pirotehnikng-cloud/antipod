@@ -34,7 +34,7 @@
 
 ---
 
-## ✨ Release Features (`v3.3.0`)
+## ✨ Release Features (`v3.4.0`)
 
 Click any section below to expand full details and configuration options:
 
@@ -183,11 +183,22 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>12. Team 2.0 Orchestrator: Squad Slots, Kanban, Worktree Topology SVG, File Locks &amp; Project Brief (`v3.4.0`)</b></summary>
+<br>
+
+- **Visual Agent Slots & 5h Quota Balancer:** Live squad cards display each profile's engine badge, suggested role (`Architect`, `Coder`, `Reviewer`), 5-hour quota progress bar, and an **Auto-Distribute (`⚡`)** button that routes open tasks to the least-loaded compatible engine.
+- **4-Column Kanban Board:** Tasks flow visually across **Open → In Progress → Review / Merge → Done** with soft file locks (`claimed_files`) and pipeline relay hints (`pipeline_next`).
+- **SVG Worktree Topology & Conflict Guard:** Dynamic branch diagram of active `git worktree` checkouts, automatic cross-branch file overlap warnings before `Merge`, plus MCP `file_locks` visibility.
+- **Pinned Project Briefing & Live Team Feed:** Shared `project_brief_get` / `project_brief_set` rules in `antipod-memory` MCP so newly switched accounts inherit project goals instantly, alongside a live SQLite team event timeline.
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v3.3.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.4.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

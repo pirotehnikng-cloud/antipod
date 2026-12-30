@@ -1495,15 +1495,27 @@ fn list_agent_tasks(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn create_agent_task(
     scope: String,
     title: String,
     description: String,
     branch_name: String,
+    role_tag: Option<String>,
+    claimed_files: Option<String>,
+    pipeline_next: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<antipod_core::AgentTask, String> {
-    let task = antipod_core::create_agent_task(&scope, &title, &description, &branch_name)
-        .map_err(|e| e.to_string())?;
+    let task = antipod_core::create_agent_task(
+        &scope,
+        &title,
+        &description,
+        &branch_name,
+        role_tag.as_deref(),
+        claimed_files.as_deref(),
+        pipeline_next.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
     append_log(
         &state,
         format!("Команда: создана задача #{} \"{}\"", task.id, task.title),
@@ -1516,15 +1528,67 @@ fn claim_agent_task(
     id: i64,
     assignee: String,
     branch_name: Option<String>,
+    claimed_files: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    antipod_core::claim_agent_task(id, &assignee, branch_name.as_deref())
-        .map_err(|e| e.to_string())?;
+    antipod_core::claim_agent_task(
+        id,
+        &assignee,
+        branch_name.as_deref(),
+        claimed_files.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
     append_log(
         &state,
         format!("Команда: задача #{id} взята профилем \"{assignee}\""),
     );
     Ok(())
+}
+
+#[tauri::command]
+fn move_agent_task_stage(
+    id: i64,
+    status: String,
+    note: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    antipod_core::set_agent_task_stage(id, &status, note.as_deref()).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Команда: задача #{id} -> {status}"));
+    Ok(())
+}
+
+#[tauri::command]
+fn list_team_events(limit: Option<usize>) -> Result<Vec<antipod_core::TeamEvent>, String> {
+    antipod_core::list_team_events(limit.unwrap_or(30)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_file_locks(scope: Option<String>) -> Result<Vec<antipod_core::FileLockInfo>, String> {
+    antipod_core::list_file_locks(scope.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_project_brief(scope: String) -> Result<Option<antipod_core::ProjectBrief>, String> {
+    antipod_core::get_project_brief(&scope).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_project_brief(
+    scope: String,
+    goal: String,
+    rules: String,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::ProjectBrief, String> {
+    let b = antipod_core::save_project_brief(&scope, &goal, &rules).map_err(|e| e.to_string())?;
+    append_log(&state, format!("Команда: обновлён брифинг [{scope}]"));
+    Ok(b)
+}
+
+#[tauri::command]
+fn inspect_project_worktrees(
+    repo_path: String,
+) -> Result<antipod_core::WorktreeOverlapReport, String> {
+    antipod_core::inspect_repo_worktrees(Path::new(repo_path.trim())).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1771,9 +1835,15 @@ pub fn run() {
             list_agent_tasks,
             create_agent_task,
             claim_agent_task,
+            move_agent_task_stage,
             complete_agent_task,
             delete_agent_task,
+            list_team_events,
+            list_file_locks,
+            get_project_brief,
+            save_project_brief,
             list_project_worktrees,
+            inspect_project_worktrees,
             merge_project_worktree,
             list_config_snapshots,
             create_config_snapshot,

@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,6 +16,19 @@ pub struct WorktreeEntryInfo {
     pub is_main: bool,
     pub dirty_files: usize,
     pub ahead_commits: usize,
+    pub changed_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FileOverlapInfo {
+    pub file: String,
+    pub branches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeOverlapReport {
+    pub worktrees: Vec<WorktreeEntryInfo>,
+    pub overlaps: Vec<FileOverlapInfo>,
 }
 
 fn git_cmd(dir: &Path) -> Command {
@@ -143,9 +157,49 @@ fn count_ahead_commits(repo_root: &Path, branch: &str) -> usize {
         .unwrap_or(0)
 }
 
-pub fn list_repo_worktrees(dir: &Path) -> Result<Vec<WorktreeEntryInfo>, CoreError> {
+fn changed_files_for_worktree(
+    repo_root: &Path,
+    wt_dir: &Path,
+    branch: &str,
+    is_main: bool,
+) -> Vec<String> {
+    let mut set = BTreeSet::new();
+    if !is_main && !branch.is_empty() && branch != "(detached)" {
+        if let Ok(out) = git_cmd(repo_root)
+            .args(["diff", "--name-only", &format!("HEAD...{branch}")])
+            .output()
+        {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let f = line.trim();
+                    if !f.is_empty() {
+                        set.insert(f.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(out) = git_cmd(wt_dir).args(["status", "--porcelain"]).output() {
+        if out.status.success() {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                if line.len() > 3 {
+                    let f = line[3..].trim();
+                    if !f.is_empty() {
+                        set.insert(f.to_string());
+                    }
+                }
+            }
+        }
+    }
+    set.into_iter().take(40).collect()
+}
+
+pub fn inspect_repo_worktrees(dir: &Path) -> Result<WorktreeOverlapReport, CoreError> {
     let Some(repo_root) = git_repo_root(dir) else {
-        return Ok(Vec::new());
+        return Ok(WorktreeOverlapReport {
+            worktrees: Vec::new(),
+            overlaps: Vec::new(),
+        });
     };
     let out = git_cmd(&repo_root)
         .args(["worktree", "list", "--porcelain"])
@@ -169,24 +223,28 @@ pub fn list_repo_worktrees(dir: &Path) -> Result<Vec<WorktreeEntryInfo>, CoreErr
                       branch: &mut String,
                       idx_main: bool| {
         if let Some(p) = p_opt.take() {
-            let dirty_files = count_dirty_files(Path::new(&p));
+            let wt_path = Path::new(&p);
+            let dirty_files = count_dirty_files(wt_path);
             let br_clean = branch.strip_prefix("refs/heads/").unwrap_or(branch).to_string();
+            let br_final = if br_clean.is_empty() {
+                "(detached)".to_string()
+            } else {
+                br_clean
+            };
             let ahead_commits = if idx_main {
                 0
             } else {
-                count_ahead_commits(&repo_root, &br_clean)
+                count_ahead_commits(&repo_root, &br_final)
             };
+            let changed_files = changed_files_for_worktree(&repo_root, wt_path, &br_final, idx_main);
             out_vec.push(WorktreeEntryInfo {
                 path: p,
-                branch: if br_clean.is_empty() {
-                    "(detached)".to_string()
-                } else {
-                    br_clean
-                },
+                branch: br_final,
                 head: head.chars().take(8).collect(),
                 is_main: idx_main,
                 dirty_files,
                 ahead_commits,
+                changed_files,
             });
             head.clear();
             branch.clear();
@@ -211,7 +269,29 @@ pub fn list_repo_worktrees(dir: &Path) -> Result<Vec<WorktreeEntryInfo>, CoreErr
     let is_main = result.is_empty();
     flush_item(&mut result, &mut cur_path, &mut cur_head, &mut cur_branch, is_main);
 
-    Ok(result)
+    let mut by_file: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for wt in &result {
+        for f in &wt.changed_files {
+            let entry = by_file.entry(f.clone()).or_default();
+            if !entry.contains(&wt.branch) {
+                entry.push(wt.branch.clone());
+            }
+        }
+    }
+    let overlaps = by_file
+        .into_iter()
+        .filter(|(_, branches)| branches.len() > 1)
+        .map(|(file, branches)| FileOverlapInfo { file, branches })
+        .collect();
+
+    Ok(WorktreeOverlapReport {
+        worktrees: result,
+        overlaps,
+    })
+}
+
+pub fn list_repo_worktrees(dir: &Path) -> Result<Vec<WorktreeEntryInfo>, CoreError> {
+    inspect_repo_worktrees(dir).map(|r| r.worktrees)
 }
 
 pub fn merge_worktree_branch(
@@ -316,7 +396,20 @@ mod tests {
         assert_eq!(list.len(), 2);
         let worker = list.iter().find(|x| x.branch == "antipod/worker").expect("worker wt");
         assert_eq!(worker.ahead_commits, 1);
+        assert!(worker.changed_files.contains(&"feature.txt".to_string()));
 
+        let wt_dir2 = base.join("wt_second");
+        run(&repo, &["worktree", "add", "-B", "antipod/second", wt_dir2.to_str().expect("str")]);
+        fs::write(wt_dir2.join("feature.txt"), "conflict\n").expect("write overlap");
+        run(&wt_dir2, &["add", "."]);
+        run(&wt_dir2, &["commit", "-m", "second edit"]);
+
+        let report = inspect_repo_worktrees(&repo).expect("inspect");
+        assert_eq!(report.overlaps.len(), 1);
+        assert_eq!(report.overlaps[0].file, "feature.txt");
+        assert_eq!(report.overlaps[0].branches.len(), 2);
+
+        let _ = git_cmd(&repo).args(["worktree", "remove", "--force"]).arg(&wt_dir2).output();
         let res = merge_worktree_branch(&repo, "antipod/worker", true, Some(&wt_dir)).expect("merge");
         assert!(res.contains("успешно влита"));
         assert!(repo.join("feature.txt").is_file());
