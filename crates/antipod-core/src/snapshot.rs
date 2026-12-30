@@ -224,7 +224,6 @@ pub fn delete_snapshot(id: &str) -> Result<(), CoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ProfileConfig;
 
     #[test]
     fn snapshot_create_and_rollback_roundtrip() {
@@ -247,7 +246,7 @@ mod tests {
             profiles_root,
             ..AppConfig::default()
         };
-        let mut p = ProfileConfig::default();
+        let mut p = cfg.profiles[0].clone();
         p.name = "work".to_string();
         p.engine = EngineKind::ClaudeCode;
         cfg.profiles = vec![p];
