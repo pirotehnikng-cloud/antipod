@@ -108,7 +108,7 @@ fn main() -> Result<()> {
                 "{:<14} {:<5} {:<9} {:<18} {:<26} {}",
                 "ПРОФИЛЬ", "РЕЖИМ", "ЦВЕТ", "БРАУЗЕР", "ПРОКСИ", "ПРОЕКТ"
             );
-            for p in cfg.profiles {
+            for p in &cfg.profiles {
                 let browser_col = if let Some(ml_id) = p
                     .mostlogin_profile_id
                     .as_deref()
