@@ -234,15 +234,15 @@ fn main() -> Result<()> {
             }
         }
         Commands::TestProxy { target } => {
-            let raw_proxy = load_config()
-                .ok()
-                .and_then(|cfg| {
-                    cfg.profiles
-                        .iter()
-                        .find(|p| p.name == target)
-                        .and_then(|p| cfg.effective_proxy(p))
-                })
-                .unwrap_or(target);
+            let raw_proxy = match load_config() {
+                Ok(cfg) => cfg
+                    .profiles
+                    .iter()
+                    .find(|p| p.name == target)
+                    .and_then(|p| cfg.effective_proxy(p))
+                    .unwrap_or(target),
+                Err(_) => target,
+            };
 
             let parsed = ProxyConfig::parse(&raw_proxy)?;
             println!("[TEST] Проверяем {} ...", parsed.masked_display());
