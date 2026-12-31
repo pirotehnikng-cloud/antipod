@@ -66,6 +66,19 @@ pub struct ProxyEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiProviderEntry {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    #[serde(default)]
+    pub site_url: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceEntry {
     pub id: String,
     pub name: String,
@@ -102,6 +115,8 @@ pub struct ProfileConfig {
     pub proxy: Option<String>,
     #[serde(default)]
     pub proxy_id: Option<String>,
+    #[serde(default)]
+    pub api_provider_id: Option<String>,
     #[serde(default)]
     pub custom_command: Option<String>,
     #[serde(default)]
@@ -141,6 +156,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub proxy_pool: Vec<ProxyEntry>,
     #[serde(default)]
+    pub api_providers: Vec<ApiProviderEntry>,
+    #[serde(default)]
     pub workspaces: Vec<WorkspaceEntry>,
     #[serde(default)]
     pub profiles: Vec<ProfileConfig>,
@@ -163,6 +180,7 @@ impl Default for AppConfig {
             mostlogin_api_url: default_mostlogin_api_url(),
             mostlogin_api_token: None,
             proxy_pool: Vec::new(),
+            api_providers: Vec::new(),
             workspaces: Vec::new(),
             profiles: vec![
                 ProfileConfig {
@@ -177,6 +195,7 @@ impl Default for AppConfig {
                     mostlogin_profile_id: None,
                     proxy: None,
                     proxy_id: None,
+                    api_provider_id: None,
                     custom_command: None,
                     extra_env: None,
                     tags: Vec::new(),
@@ -193,6 +212,7 @@ impl Default for AppConfig {
                     mostlogin_profile_id: None,
                     proxy: None,
                     proxy_id: None,
+                    api_provider_id: None,
                     custom_command: None,
                     extra_env: None,
                     tags: Vec::new(),
@@ -450,6 +470,43 @@ pub fn remove_workspace_entry(id: &str) -> Result<Vec<WorkspaceEntry>, CoreError
     cfg.workspaces.retain(|w| w.id != id);
     save_config(&cfg)?;
     Ok(cfg.workspaces)
+}
+
+pub fn mask_secret_key(raw: &str) -> String {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return "без ключа".to_string();
+    }
+    let chars: Vec<char> = clean.chars().collect();
+    if chars.len() <= 8 {
+        return "••••".to_string();
+    }
+    let head: String = chars[..4].iter().collect();
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{head}…{tail}")
+}
+
+pub fn upsert_api_provider(entry: ApiProviderEntry) -> Result<Vec<ApiProviderEntry>, CoreError> {
+    let mut cfg = load_config()?;
+    if let Some(existing) = cfg.api_providers.iter_mut().find(|p| p.id == entry.id) {
+        *existing = entry;
+    } else {
+        cfg.api_providers.push(entry);
+    }
+    save_config(&cfg)?;
+    Ok(cfg.api_providers)
+}
+
+pub fn remove_api_provider(id: &str) -> Result<Vec<ApiProviderEntry>, CoreError> {
+    let mut cfg = load_config()?;
+    cfg.api_providers.retain(|p| p.id != id);
+    for p in &mut cfg.profiles {
+        if p.api_provider_id.as_deref() == Some(id) {
+            p.api_provider_id = None;
+        }
+    }
+    save_config(&cfg)?;
+    Ok(cfg.api_providers)
 }
 
 pub fn save_ui_language(lang: Option<String>) -> Result<Option<String>, CoreError> {

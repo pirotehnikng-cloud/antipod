@@ -1,4 +1,5 @@
 pub mod antidetect;
+pub mod api_agent;
 pub mod browser;
 pub mod config;
 pub mod discovery;
@@ -29,11 +30,16 @@ pub use antidetect::{
 };
 pub use config::{
     app_data_dir, config_path, detect_windows_ui_language, export_config_to, import_config_from,
-    load_config, remove_profile, remove_proxy_entry, remove_workspace_entry,
-    save_antidetect_settings, save_assistant_settings, save_config, save_intercept_oauth,
-    save_mostlogin_settings, save_ui_language, set_mostlogin_cdp_port, update_or_rename_profile,
-    upsert_profile, upsert_proxy_entry, upsert_workspace_entry, AppConfig, EngineKind, LaunchMode,
-    ProfileConfig, ProxyEntry, WorkspaceEntry,
+    load_config, mask_secret_key, remove_api_provider, remove_profile, remove_proxy_entry,
+    remove_workspace_entry, save_antidetect_settings, save_assistant_settings, save_config,
+    save_intercept_oauth, save_mostlogin_settings, save_ui_language, set_mostlogin_cdp_port,
+    update_or_rename_profile, upsert_api_provider, upsert_profile, upsert_proxy_entry,
+    upsert_workspace_entry, ApiProviderEntry, AppConfig, EngineKind, LaunchMode, ProfileConfig,
+    ProxyEntry, WorkspaceEntry,
+};
+pub use api_agent::{
+    import_custom_models_providers, run_api_agent, test_api_provider, AgentStepTrace,
+    ApiAgentRunRequest, ApiAgentRunResult, ApiProviderTestResult,
 };
 pub use isolation::{
     clear_profile_cache, connect_profile_ssh, disconnect_profile_ssh, import_system_account,

@@ -25,6 +25,7 @@ type V3Section =
   | "workspaces"
   | "engines"
   | "proxies"
+  | "api_agent"
   | "team"
   | "memory"
   | "store"
@@ -50,6 +51,106 @@ interface ProxyPoolItem {
   masked: string;
   note: string | null;
 }
+
+interface ApiProviderItem {
+  id: string;
+  name: string;
+  base_url: string;
+  api_key: string;
+  masked_key: string;
+  model: string;
+  site_url: string | null;
+  note: string | null;
+}
+
+interface ApiProviderTestResult {
+  ok: boolean;
+  latency_ms: number;
+  reply_preview: string;
+}
+
+interface AgentStepTrace {
+  step: number;
+  kind: string;
+  tool_name: string | null;
+  detail: string;
+}
+
+interface ApiAgentRunResult {
+  provider_name: string;
+  model: string;
+  final_answer: string;
+  steps_taken: number;
+  latency_ms: number;
+  used_tools: boolean;
+  steps: AgentStepTrace[];
+}
+
+const API_PROVIDER_PRESETS: {
+  label: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  siteUrl: string;
+  note: string;
+}[] = [
+  {
+    label: "DeepSeek",
+    name: "DeepSeek",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    siteUrl: "https://platform.deepseek.com",
+    note: "OpenAI-совместимый API DeepSeek",
+  },
+  {
+    label: "OpenRouter",
+    name: "OpenRouter Free/Promo",
+    baseUrl: "https://openrouter.ai/api/v1",
+    model: "deepseek/deepseek-chat-v3-0324:free",
+    siteUrl: "https://openrouter.ai",
+    note: "Доступ к десяткам бесплатных и платных моделей",
+  },
+  {
+    label: "Groq",
+    name: "Groq Fast",
+    baseUrl: "https://api.groq.com/openai/v1",
+    model: "llama-3.3-70b-versatile",
+    siteUrl: "https://console.groq.com",
+    note: "Быстрый inference по бесплатному API ключу",
+  },
+  {
+    label: "NVIDIA NIM",
+    name: "NVIDIA NIM",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    model: "moonshotai/kimi-k2-instruct",
+    siteUrl: "https://build.nvidia.com",
+    note: "Бесплатные лимиты на Kimi, Qwen, DeepSeek",
+  },
+  {
+    label: "Gemini API",
+    name: "Google AI Studio",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    model: "gemini-2.5-flash",
+    siteUrl: "https://aistudio.google.com",
+    note: "OpenAI-совместимый шлюз Google AI Studio",
+  },
+  {
+    label: "Ollama",
+    name: "Ollama Local",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5-coder:7b",
+    siteUrl: "https://ollama.com",
+    note: "Локальные модели без интернета и ключей",
+  },
+  {
+    label: "+ Promo Site",
+    name: "Promo AI Provider",
+    baseUrl: "https://",
+    model: "",
+    siteUrl: "https://",
+    note: "Акционный провайдер / триал по API-ключу",
+  },
+];
 
 interface WorkspaceEntry {
   id: string;
@@ -132,6 +233,7 @@ interface ProfileStatus {
   manual_proxy: string | null;
   proxy_id: string | null;
   proxy_display: string | null;
+  api_provider_id: string | null;
   custom_command: string | null;
   extra_env: string | null;
   ssh_status: string;
@@ -368,13 +470,14 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.5.0");
+  const [appVersion, setAppVersion] = useState("3.6.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
       saved === "workspaces" ||
       saved === "engines" ||
       saved === "proxies" ||
+      saved === "api_agent" ||
       saved === "team" ||
       saved === "memory" ||
       saved === "store" ||
@@ -399,6 +502,27 @@ export default function App() {
   const [poolName, setPoolName] = useState("");
   const [poolUrl, setPoolUrl] = useState("");
   const [poolNote, setPoolNote] = useState("");
+  const [apiProviders, setApiProviders] = useState<ApiProviderItem[]>([]);
+  const [apiTestStatuses, setApiTestStatuses] = useState<
+    Record<string, ProxyStatusBadge>
+  >({});
+  const [editingApiId, setEditingApiId] = useState<string | null>(null);
+  const [apiName, setApiName] = useState("");
+  const [apiBaseUrl, setApiBaseUrl] = useState("https://api.deepseek.com/v1");
+  const [apiKey, setApiKey] = useState("");
+  const [apiModel, setApiModel] = useState("deepseek-chat");
+  const [apiSiteUrl, setApiSiteUrl] = useState("https://platform.deepseek.com");
+  const [apiNote, setApiNote] = useState("");
+  const [showApiKeyPlain, setShowApiKeyPlain] = useState(false);
+  const [agentProviderId, setAgentProviderId] = useState("");
+  const [agentWorkspacePath, setAgentWorkspacePath] = useState("");
+  const [agentProxyId, setAgentProxyId] = useState("");
+  const [agentTaskId, setAgentTaskId] = useState("");
+  const [agentPrompt, setAgentPrompt] = useState("");
+  const [agentAllowWrite, setAgentAllowWrite] = useState(false);
+  const [agentAllowShell, setAgentAllowShell] = useState(false);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const [agentResult, setAgentResult] = useState<ApiAgentRunResult | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [editingWsId, setEditingWsId] = useState<string | null>(null);
   const [wsName, setWsName] = useState("");
@@ -523,6 +647,7 @@ export default function App() {
   const [newProxyMode, setNewProxyMode] = useState<"pool" | "manual">("manual");
   const [newProxyId, setNewProxyId] = useState("");
   const [newProxy, setNewProxy] = useState("");
+  const [newApiProviderId, setNewApiProviderId] = useState("");
   const [newTags, setNewTags] = useState("");
   const [editingOriginalName, setEditingOriginalName] = useState<string | null>(
     null
@@ -559,6 +684,7 @@ export default function App() {
         snapList,
         eventList,
         lockList,
+        apiList,
       ] = await Promise.all([
         invoke<ProfileStatus[]>("list_profiles"),
         invoke<boolean>("get_autostart"),
@@ -572,6 +698,7 @@ export default function App() {
         invoke<SnapshotInfo[]>("list_config_snapshots"),
         invoke<TeamEvent[]>("list_team_events", { limit: 30 }),
         invoke<FileLockInfo[]>("list_file_locks", { scope: null }),
+        invoke<ApiProviderItem[]>("list_api_providers"),
       ]);
       setProxyPool(poolList);
       setWorkspaces(wsList);
@@ -580,6 +707,17 @@ export default function App() {
       setSnapshots(snapList);
       setTeamEvents(eventList);
       setFileLocks(lockList);
+      setApiProviders(apiList);
+      if (!agentProviderId && apiList.length > 0) {
+        setAgentProviderId(apiList[0].id);
+      }
+      if (!agentWorkspacePath) {
+        if (wsList.length > 0) {
+          setAgentWorkspacePath(wsList[0].path);
+        } else if (list.length > 0) {
+          setAgentWorkspacePath(list[0].default_project);
+        }
+      }
       if (!wtRepoPath && list.length > 0) {
         setWtRepoPath(list[0].default_project);
       }
@@ -990,6 +1128,7 @@ export default function App() {
     setNewProxyMode(p.proxy_id ? "pool" : "manual");
     setNewProxyId(p.proxy_id ?? "");
     setNewProxy(p.manual_proxy ?? p.proxy ?? "");
+    setNewApiProviderId(p.api_provider_id ?? "");
     setNewTags((p.tags ?? []).join(", "));
     setShowProfileModal(true);
     setStatusMsg(
@@ -1013,6 +1152,7 @@ export default function App() {
     setNewProxyMode(p.proxy_id ? "pool" : "manual");
     setNewProxyId(p.proxy_id ?? "");
     setNewProxy(p.manual_proxy ?? (!p.proxy_id ? p.proxy ?? "" : ""));
+    setNewApiProviderId(p.api_provider_id ?? "");
     setNewTags((p.tags ?? []).join(", "));
     setShowProfileModal(true);
     setStatusMsg(`Редактирование профиля "${p.name}"`);
@@ -1030,6 +1170,7 @@ export default function App() {
     setNewProxyMode(proxyPool.length > 0 ? "pool" : "manual");
     setNewProxyId("");
     setNewProxy("");
+    setNewApiProviderId("");
     setNewTags("");
     setShowProfileModal(true);
   }
@@ -1160,6 +1301,203 @@ export default function App() {
   async function handleTestAllPoolEntries() {
     for (const item of proxyPool) {
       await handleTestPoolEntry(item);
+    }
+  }
+
+  function applyApiPreset(preset: (typeof API_PROVIDER_PRESETS)[number]) {
+    setEditingApiId(null);
+    setApiName(preset.name);
+    setApiBaseUrl(preset.baseUrl);
+    setApiModel(preset.model);
+    setApiSiteUrl(preset.siteUrl);
+    setApiNote(preset.note);
+  }
+
+  async function handleSaveApiProvider(e: FormEvent) {
+    e.preventDefault();
+    if (!apiName.trim() || !apiBaseUrl.trim() || !apiModel.trim()) return;
+    setBusy(true);
+    try {
+      const updated = await invoke<ApiProviderItem[]>("save_api_provider", {
+        input: {
+          id: editingApiId,
+          name: apiName.trim(),
+          baseUrl: apiBaseUrl.trim(),
+          apiKey: apiKey.trim(),
+          model: apiModel.trim(),
+          siteUrl: apiSiteUrl.trim() || null,
+          note: apiNote.trim() || null,
+        },
+      });
+      setApiProviders(updated);
+      if (!agentProviderId && updated.length > 0) {
+        setAgentProviderId(updated[0].id);
+      }
+      setEditingApiId(null);
+      setApiName("");
+      setApiKey("");
+      setApiNote("");
+      setStatusMsg(tr(lang, "API провайдер сохранён", "API provider saved"));
+    } catch (err) {
+      setStatusMsg(
+        `${tr(lang, "Ошибка сохранения API провайдера", "Failed to save API provider")}: ${String(err)}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteApiProvider(id: string) {
+    setBusy(true);
+    try {
+      const updated = await invoke<ApiProviderItem[]>("delete_api_provider", { id });
+      setApiProviders(updated);
+      if (agentProviderId === id) {
+        setAgentProviderId(updated[0]?.id ?? "");
+      }
+      setStatusMsg(tr(lang, "API провайдер удалён", "API provider deleted"));
+    } catch (err) {
+      setStatusMsg(`${tr(lang, "Ошибка удаления", "Delete failed")}: ${String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportCustomModels() {
+    setBusy(true);
+    try {
+      const count = await invoke<number>("import_custom_models");
+      await refresh();
+      setStatusMsg(
+        tr(
+          lang,
+          `Импортировано провайдеров из Custom Models (providers.json): ${count}`,
+          `Imported providers from Custom Models (providers.json): ${count}`
+        )
+      );
+    } catch (err) {
+      setStatusMsg(
+        `${tr(lang, "Ошибка импорта Custom Models", "Custom Models import failed")}: ${String(err)}`
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenExternalUrl(url: string) {
+    try {
+      await invoke("open_external_url", { url });
+    } catch (err) {
+      setStatusMsg(`${tr(lang, "Не удалось открыть сайт", "Failed to open URL")}: ${String(err)}`);
+    }
+  }
+
+  async function handleTestApiProvider(id: string) {
+    setTestingKey(`api:${id}`);
+    try {
+      const res = await invoke<ApiProviderTestResult>("test_api_provider", {
+        providerId: id,
+        proxyId: agentProxyId || null,
+      });
+      setApiTestStatuses((prev) => ({
+        ...prev,
+        [id]: {
+          ok: true,
+          text: `${res.latency_ms} ${tr(lang, "мс", "ms")} · ${res.reply_preview}`,
+        },
+      }));
+      setStatusMsg(
+        tr(
+          lang,
+          `Тест API пройден (${res.latency_ms} мс): ${res.reply_preview}`,
+          `API test OK (${res.latency_ms} ms): ${res.reply_preview}`
+        )
+      );
+    } catch (err) {
+      setApiTestStatuses((prev) => ({
+        ...prev,
+        [id]: { ok: false, text: String(err) },
+      }));
+      setStatusMsg(`${tr(lang, "Ошибка теста API", "API test failed")}: ${String(err)}`);
+    } finally {
+      setTestingKey(null);
+    }
+  }
+
+  async function handlePickAgentFolder() {
+    const selected = await open({ directory: true, multiple: false });
+    if (typeof selected === "string") {
+      setAgentWorkspacePath(selected);
+    }
+  }
+
+  async function handleRunApiAgent(e: FormEvent) {
+    e.preventDefault();
+    if (!agentProviderId || !agentPrompt.trim()) return;
+    setAgentRunning(true);
+    setAgentResult(null);
+    const chosenWs = combinedWorkspaces.find(
+      (w) => w.path.trim().toLowerCase() === agentWorkspacePath.trim().toLowerCase()
+    );
+    const parsedTaskId = agentTaskId ? Number(agentTaskId) : null;
+    try {
+      const res = await invoke<ApiAgentRunResult>("run_api_agent_task", {
+        providerId: agentProviderId,
+        workspacePath:
+          agentWorkspacePath.trim() ||
+          combinedWorkspaces[0]?.path ||
+          "C:\\Projects",
+        prompt: agentPrompt.trim(),
+        scope: chosenWs?.memory_scope || taskScope || "global",
+        proxyId: agentProxyId || null,
+        taskId: parsedTaskId && !Number.isNaN(parsedTaskId) ? parsedTaskId : null,
+        assigneeName: taskAssignee || null,
+        allowWrite: agentAllowWrite,
+        allowShell: agentAllowShell,
+        maxSteps: 8,
+      });
+      setAgentResult(res);
+      setStatusMsg(
+        tr(
+          lang,
+          `API Агент (${res.provider_name}) завершил работу за ${res.steps_taken} шагов (${res.latency_ms} мс)`,
+          `API Agent (${res.provider_name}) finished in ${res.steps_taken} steps (${res.latency_ms} ms)`
+        )
+      );
+      await refresh();
+    } catch (err) {
+      setStatusMsg(`${tr(lang, "Ошибка API Агента", "API Agent error")}: ${String(err)}`);
+    } finally {
+      setAgentRunning(false);
+    }
+  }
+
+  async function handleSaveAgentResultToMemory() {
+    if (!agentResult) return;
+    setBusy(true);
+    try {
+      const chosenWs = combinedWorkspaces.find(
+        (w) => w.path.trim().toLowerCase() === agentWorkspacePath.trim().toLowerCase()
+      );
+      await invoke("save_memory_card", {
+        scope: chosenWs?.memory_scope || taskScope || "global",
+        title: `API Agent (${agentResult.provider_name} / ${agentResult.model})`,
+        content: agentResult.final_answer,
+        tags: "api-agent,summary",
+        sourceProfile: agentResult.provider_name,
+      });
+      await refresh();
+      setStatusMsg(
+        tr(
+          lang,
+          "Ответ API Агента сохранён в карточку antipod-memory",
+          "API Agent response saved to antipod-memory card"
+        )
+      );
+    } catch (err) {
+      setStatusMsg(`${tr(lang, "Ошибка сохранения в память", "Memory save error")}: ${String(err)}`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -2053,6 +2391,7 @@ export default function App() {
           mostloginProfileId: newMostLoginId.trim() || null,
           proxy: newProxyMode === "manual" ? newProxy.trim() || null : null,
           proxyId: newProxyMode === "pool" ? newProxyId || null : null,
+          apiProviderId: newApiProviderId || null,
           customCommand: newCustomCommand.trim() || null,
           extraEnv: newExtraEnv.trim() || null,
           tags: newTags
@@ -2073,6 +2412,7 @@ export default function App() {
       setNewMostLoginId("");
       setNewProxy("");
       setNewProxyId("");
+      setNewApiProviderId("");
       setNewTags("");
       setShowProfileModal(false);
       await refresh();
@@ -2637,6 +2977,7 @@ export default function App() {
                 ["workspaces", combinedWorkspaces.length],
                 ["engines", profiles.length],
                 ["proxies", proxyPool.length],
+                ["api_agent", apiProviders.length],
                 ["team", agentTasks.filter((t) => t.status !== "done").length],
                 ["memory", memoryCards.length],
                 ["store", storeItems.length],
@@ -3279,6 +3620,414 @@ export default function App() {
                   })}
                 </section>
               )}
+            </>
+          )}
+
+          {/* 3.5 BUILT-IN API AGENT (OPENAI-COMPATIBLE / PROMO SITES / NO EXTERNAL OPENCODE NEEDED) */}
+          {v3Section === "api_agent" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>{tr(lang, "Встроенный API Агент", "Built-in API Agent")}</h2>
+                  <p className="v3-section-sub">
+                    {tr(
+                      lang,
+                      "Запуск моделей по API-ключам (DeepSeek, OpenRouter, Groq, NVIDIA NIM, промо-сайты) прямо над папкой проекта с поддержкой инструментов, памяти и прокси",
+                      "Run OpenAI-compatible API keys (DeepSeek, OpenRouter, Groq, NVIDIA NIM, promo sites) directly on workspace files with tools, shared memory, and proxy routing"
+                    )}
+                  </p>
+                </div>
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    onClick={handleImportCustomModels}
+                    disabled={busy}
+                    title={tr(
+                      lang,
+                      "Импортировать ключи и модели из providers.json (Custom Models)",
+                      "Import keys & models from providers.json (Custom Models)"
+                    )}
+                  >
+                    {tr(lang, "Импорт Custom Models", "Import Custom Models")}
+                  </button>
+                </div>
+              </div>
+
+              <form className="panel-box" onSubmit={handleSaveApiProvider}>
+                <h3>
+                  {editingApiId
+                    ? tr(lang, "Редактировать API-провайдера", "Edit API Provider")
+                    : tr(lang, "+ Добавить API-ключ / сайт по акции", "+ Add API Key / Promo Site")}
+                </h3>
+                <div className="preset-row">
+                  {API_PROVIDER_PRESETS.map((pr) => (
+                    <button
+                      key={pr.label}
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => applyApiPreset(pr)}
+                      title={pr.baseUrl}
+                    >
+                      {pr.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="form-row">
+                  <input
+                    type="text"
+                    value={apiName}
+                    onChange={(e) => setApiName(e.target.value)}
+                    placeholder={tr(lang, "Название (напр. DeepSeek Promo)", "Name (e.g. DeepSeek Promo)")}
+                    required
+                  />
+                  <input
+                    type="text"
+                    value={apiModel}
+                    onChange={(e) => setApiModel(e.target.value)}
+                    placeholder={tr(lang, "Model ID (напр. deepseek-chat)", "Model ID (e.g. deepseek-chat)")}
+                    required
+                  />
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="text"
+                    value={apiBaseUrl}
+                    onChange={(e) => setApiBaseUrl(e.target.value)}
+                    placeholder="Base URL (https://api.deepseek.com/v1)"
+                    required
+                  />
+                  <input
+                    type={showApiKeyPlain ? "text" : "password"}
+                    value={apiKey}
+                    onChange={(e) => setApiKey(e.target.value)}
+                    placeholder={tr(lang, "API-ключ (sk-... или пусто для Ollama)", "API Key (sk-... or empty for Ollama)")}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => setShowApiKeyPlain((v) => !v)}
+                  >
+                    {showApiKeyPlain
+                      ? tr(lang, "Скрыть", "Hide")
+                      : tr(lang, "Показать", "Show")}
+                  </button>
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="text"
+                    value={apiSiteUrl}
+                    onChange={(e) => setApiSiteUrl(e.target.value)}
+                    placeholder={tr(
+                      lang,
+                      "Ссылка на сайт акции / кабинет (https://...)",
+                      "Promo website / dashboard URL (https://...)"
+                    )}
+                  />
+                  <input
+                    type="text"
+                    value={apiNote}
+                    onChange={(e) => setApiNote(e.target.value)}
+                    placeholder={tr(lang, "Заметка (акция, лимиты)", "Note (promo end, limits)")}
+                  />
+                  {apiSiteUrl.trim().startsWith("http") && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => handleOpenExternalUrl(apiSiteUrl.trim())}
+                    >
+                      {tr(lang, "Сайт ↗", "Site ↗")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={busy}>
+                    {editingApiId
+                      ? tr(lang, "Обновить", "Update")
+                      : tr(lang, "Сохранить ключ", "Save Provider")}
+                  </button>
+                  {editingApiId && (
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        setEditingApiId(null);
+                        setApiName("");
+                        setApiKey("");
+                        setApiNote("");
+                      }}
+                    >
+                      {tr(lang, "Отмена", "Cancel")}
+                    </button>
+                  )}
+                </div>
+              </form>
+
+              {apiProviders.length > 0 && (
+                <section className="grid-v3" style={{ marginTop: 10 }}>
+                  {apiProviders.map((ap) => {
+                    const testSt = apiTestStatuses[ap.id];
+                    const selected = agentProviderId === ap.id;
+                    return (
+                      <div key={ap.id} className="card">
+                        <div className="card-head">
+                          <div className="card-title">
+                            <span className="engine-badge">API</span>
+                            <strong>{ap.name}</strong>
+                          </div>
+                          <span className="pill stopped">{ap.model}</span>
+                        </div>
+                        <div className="card-meta">
+                          <div>
+                            <strong>URL:</strong> {ap.base_url}
+                          </div>
+                          <div>
+                            <strong>{tr(lang, "Ключ", "Key")}:</strong> {ap.masked_key}
+                            {ap.note ? ` · ${ap.note}` : ""}
+                          </div>
+                          {testSt && (
+                            <div
+                              className={
+                                testSt.ok ? "proxy-badge ok" : "proxy-badge fail"
+                              }
+                            >
+                              {testSt.ok ? "✓" : "✕"} {testSt.text}
+                            </div>
+                          )}
+                        </div>
+                        <div className="card-actions">
+                          <button
+                            type="button"
+                            className={selected ? "btn-primary" : undefined}
+                            onClick={() => setAgentProviderId(ap.id)}
+                          >
+                            {selected
+                              ? tr(lang, "Выбран", "Selected")
+                              : tr(lang, "Выбрать", "Select")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleTestApiProvider(ap.id)}
+                            disabled={testingKey !== null}
+                          >
+                            {testingKey === `api:${ap.id}`
+                              ? tr(lang, "Тест...", "Testing...")
+                              : tr(lang, "Тест", "Test")}
+                          </button>
+                          {ap.site_url && (
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick={() => handleOpenExternalUrl(ap.site_url!)}
+                              title={ap.site_url}
+                            >
+                              {tr(lang, "Сайт ↗", "Site ↗")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingApiId(ap.id);
+                              setApiName(ap.name);
+                              setApiBaseUrl(ap.base_url);
+                              setApiKey(ap.api_key);
+                              setApiModel(ap.model);
+                              setApiSiteUrl(ap.site_url ?? "");
+                              setApiNote(ap.note ?? "");
+                            }}
+                          >
+                            {tr(lang, "Изм.", "Edit")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => handleDeleteApiProvider(ap.id)}
+                          >
+                            {tr(lang, "Удалить", "Delete")}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              )}
+
+              <form
+                className="panel-box"
+                style={{ marginTop: 10 }}
+                onSubmit={handleRunApiAgent}
+              >
+                <h3>
+                  {tr(
+                    lang,
+                    "Запуск задачи через встроенного Агента (замена OpenCode)",
+                    "Run Task via Built-in Agent (replaces external OpenCode)"
+                  )}
+                </h3>
+                <div className="form-row">
+                  <select
+                    value={agentProviderId}
+                    onChange={(e) => setAgentProviderId(e.target.value)}
+                    required
+                  >
+                    <option value="">
+                      {tr(lang, "-- Выберите API-провайдера --", "-- Select API provider --")}
+                    </option>
+                    {apiProviders.map((ap) => (
+                      <option key={ap.id} value={ap.id}>
+                        {ap.name} ({ap.model})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={agentProxyId}
+                    onChange={(e) => setAgentProxyId(e.target.value)}
+                  >
+                    <option value="">
+                      {tr(lang, "Без прокси (напрямую)", "Direct (no proxy)")}
+                    </option>
+                    {proxyPool.map((px) => (
+                      <option key={px.id} value={px.id}>
+                        {tr(lang, "Прокси", "Proxy")}: {px.name} ({px.masked})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={agentTaskId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setAgentTaskId(val);
+                      const picked = agentTasks.find((t) => String(t.id) === val);
+                      if (picked && !agentPrompt.trim()) {
+                        setAgentPrompt(
+                          `${picked.title}${picked.description ? `\n\n${picked.description}` : ""}`
+                        );
+                      }
+                    }}
+                  >
+                    <option value="">
+                      {tr(lang, "-- Задача Команды 2.0 (опц.) --", "-- Team 2.0 Task (opt.) --")}
+                    </option>
+                    {agentTasks
+                      .filter((t) => t.status !== "done")
+                      .map((t) => (
+                        <option key={t.id} value={String(t.id)}>
+                          #{t.id} [{t.role_tag}] {t.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <input
+                    type="text"
+                    value={agentWorkspacePath}
+                    onChange={(e) => setAgentWorkspacePath(e.target.value)}
+                    placeholder={tr(lang, "Папка проекта (C:\\Projects\\...)", "Workspace path (C:\\Projects\\...)")}
+                  />
+                  <button type="button" onClick={handlePickAgentFolder}>
+                    {tr(lang, "Обзор", "Browse")}
+                  </button>
+                  {combinedWorkspaces.slice(0, 4).map((ws) => (
+                    <button
+                      key={`agws-${ws.path}`}
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setAgentWorkspacePath(ws.path)}
+                      title={ws.path}
+                    >
+                      {ws.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="form-row" style={{ marginTop: 8 }}>
+                  <textarea
+                    value={agentPrompt}
+                    onChange={(e) => setAgentPrompt(e.target.value)}
+                    rows={4}
+                    placeholder={tr(
+                      lang,
+                      "Опишите задачу для агента: например, «Изучи структуру проекта, найди причину ошибки в auth.ts и предложи патч»...",
+                      "Describe task for agent: e.g. 'Inspect the project structure, find the bug in auth.ts, and fix or summarize it'..."
+                    )}
+                    style={{
+                      width: "100%",
+                      background: "var(--bg)",
+                      color: "var(--text)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 7,
+                      padding: 10,
+                      fontSize: 13,
+                    }}
+                    required
+                  />
+                </div>
+                <div className="form-row" style={{ marginTop: 8, justifyContent: "space-between" }}>
+                  <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+                    <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={agentAllowWrite}
+                        onChange={(e) => setAgentAllowWrite(e.target.checked)}
+                      />
+                      {tr(lang, "Разрешить запись/правку файлов", "Allow file edits (write_file/edit_file)")}
+                    </label>
+                    <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={agentAllowShell}
+                        onChange={(e) => setAgentAllowShell(e.target.checked)}
+                      />
+                      {tr(lang, "Разрешить команды терминала (run_command)", "Allow terminal commands (run_command)")}
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={agentRunning || !agentProviderId}
+                  >
+                    {agentRunning
+                      ? tr(lang, "Агент выполняет шаги...", "Agent is running...")
+                      : tr(lang, "▶ Запустить API Агента", "▶ Run API Agent")}
+                  </button>
+                </div>
+
+                {agentResult && (
+                  <div style={{ marginTop: 12 }}>
+                    <div className="card-head">
+                      <div>
+                        <strong>
+                          {agentResult.provider_name} ({agentResult.model})
+                        </strong>{" "}
+                        <span className="pill running">
+                          {agentResult.used_tools
+                            ? tr(lang, "Инструменты", "Tools")
+                            : tr(lang, "Прямой ответ", "Direct")}{" "}
+                          · {agentResult.steps_taken} {tr(lang, "шаг.", "steps")} ·{" "}
+                          {agentResult.latency_ms} {tr(lang, "мс", "ms")}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSaveAgentResultToMemory}
+                        disabled={busy}
+                      >
+                        {tr(lang, "Сохранить в Память", "Save to Memory")}
+                      </button>
+                    </div>
+                    <pre className="agent-answer">{agentResult.final_answer}</pre>
+                    {agentResult.steps.length > 0 && (
+                      <div className="agent-steps">
+                        {agentResult.steps.map((st, idx) => (
+                          <div key={idx} className="search-hit">
+                            <strong>
+                              #{st.step} [{st.kind}
+                              {st.tool_name ? `:${st.tool_name}` : ""}]
+                            </strong>{" "}
+                            <span className="card-path">{st.detail}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </form>
             </>
           )}
 
@@ -4924,6 +5673,30 @@ export default function App() {
                 </button>
               </div>
             )}
+              <div className="form-row" style={{ marginTop: 8 }}>
+                <select
+                  value={newApiProviderId}
+                  onChange={(e) => setNewApiProviderId(e.target.value)}
+                  title={tr(
+                    lang,
+                    "Привязанный API-провайдер (автоподстановка OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL при запуске CLI)",
+                    "Bound API provider (injects OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL on CLI launch)"
+                  )}
+                >
+                  <option value="">
+                    {tr(
+                      lang,
+                      "-- API-провайдер по умолчанию (опц.) --",
+                      "-- Default API provider (opt.) --"
+                    )}
+                  </option>
+                  {apiProviders.map((ap) => (
+                    <option key={ap.id} value={ap.id}>
+                      {ap.name} ({ap.model})
+                    </option>
+                  ))}
+                </select>
+              </div>
             <div className="form-row" style={{ marginTop: 8 }}>
               <input
                 type="text"
@@ -5031,6 +5804,7 @@ export default function App() {
                   ["workspaces", tr(lang, "Перейти: Проекты (Workspaces)", "Go to: Workspaces")],
                   ["engines", tr(lang, "Перейти: Исполнители", "Go to: Engines")],
                   ["proxies", tr(lang, "Перейти: Пул прокси", "Go to: Proxy Pool")],
+                  ["api_agent", tr(lang, "Перейти: API Агент (ключи, модели и запуск)", "Go to: API Agent (keys, models & run)")],
                   ["team", tr(lang, "Перейти: Команда (задачи и Git Worktree)", "Go to: Team 2.0 (Tasks & Worktrees)")],
                   ["memory", tr(lang, "Перейти: Память и поиск", "Go to: Memory & Relay")],
                   ["store", tr(lang, "Перейти: AntiPod Store (скиллы и MCP)", "Go to: AntiPod Store (Skills & MCP)")],

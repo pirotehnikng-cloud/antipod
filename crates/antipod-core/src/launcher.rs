@@ -264,6 +264,24 @@ fn launch_profile_internal(
     cmd.env("ANTIPOD_PROFILE", &profile.name);
     cmd.current_dir(&effective_project);
     apply_isolation_env(&mut cmd, &paths.home, cfg.share_dev_toolchains);
+    if let Some(provider_id) = profile.api_provider_id.as_deref() {
+        if let Some(ap) = cfg.api_providers.iter().find(|x| x.id == provider_id) {
+            if !ap.api_key.trim().is_empty() {
+                cmd.env("OPENAI_API_KEY", ap.api_key.trim());
+                if ap.base_url.to_ascii_lowercase().contains("openrouter") {
+                    cmd.env("OPENROUTER_API_KEY", ap.api_key.trim());
+                } else if ap.base_url.to_ascii_lowercase().contains("deepseek") {
+                    cmd.env("DEEPSEEK_API_KEY", ap.api_key.trim());
+                }
+            }
+            if !ap.base_url.trim().is_empty() {
+                cmd.env("OPENAI_BASE_URL", ap.base_url.trim());
+            }
+            if !ap.model.trim().is_empty() {
+                cmd.env("OPENAI_MODEL", ap.model.trim());
+            }
+        }
+    }
     apply_extra_env(&mut cmd, profile.extra_env.as_deref());
 
     let child = cmd

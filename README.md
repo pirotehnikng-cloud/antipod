@@ -203,11 +203,22 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>14. Built-in API Agent (DeepSeek, OpenRouter, Promo APIs &amp; `providers.json` Import) (`v3.6.0`)</b></summary>
+<br>
+
+- **Universal API Keys & Promo Sites Registry (`API Agent` tab):** Add any OpenAI-compatible provider (presets for **DeepSeek**, **OpenRouter**, **Groq**, **NVIDIA NIM**, **Google AI Studio**, **Ollama Local**, or custom promo websites) with **Base URL**, **Model ID**, **API Key**, and a clickable **Site ↗** promo/billing dashboard link.
+- **1-Click `Custom Models` Import (`providers.json`):** Automatically scans and imports saved providers and keys from Antigravity Custom Models across your system and isolated profiles.
+- **Built-in Autonomous Tool-Calling Agent (No External OpenCode Required):** Runs tasks directly inside your chosen workspace folder with path-sandboxed tools (`list_dir`, `read_file`, `search_text`, optional `write_file`/`edit_file` and `run_command`), shared `antipod-memory` read/write, Team 2.0 task linking, `ProxyBridge` proxy routing, and automatic fallback for endpoints without function calling.
+- **Optional CLI Profile Binding:** Bind any saved API provider to a profile to automatically inject `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `OPENAI_MODEL` on CLI launch.
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v3.5.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.6.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

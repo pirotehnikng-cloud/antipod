@@ -64,6 +64,7 @@ struct ProfileStatus {
     manual_proxy: Option<String>,
     proxy_id: Option<String>,
     proxy_display: Option<String>,
+    api_provider_id: Option<String>,
     custom_command: Option<String>,
     extra_env: Option<String>,
     ssh_status: String,
@@ -95,6 +96,7 @@ struct SaveProfileInput {
     mostlogin_profile_id: Option<String>,
     proxy: Option<String>,
     proxy_id: Option<String>,
+    api_provider_id: Option<String>,
     custom_command: Option<String>,
     extra_env: Option<String>,
     tags: Option<Vec<String>>,
@@ -423,6 +425,7 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<ProfileStatus>, Strin
                 manual_proxy: p.proxy.clone(),
                 proxy_id: p.proxy_id.clone(),
                 proxy_display,
+                api_provider_id: p.api_provider_id.clone(),
                 custom_command: p.custom_command.clone(),
                 extra_env: p.extra_env.clone(),
                 ssh_status,
@@ -728,6 +731,7 @@ async fn import_system_profile(
             mostlogin_profile_id: None,
             proxy: None,
             proxy_id: None,
+            api_provider_id: None,
             custom_command: None,
             extra_env: None,
             tags: Vec::new(),
@@ -851,6 +855,10 @@ fn save_profile(
             mostlogin_profile_id: normalized_ml_id,
             proxy: normalized_proxy.clone(),
             proxy_id: normalized_proxy_id,
+            api_provider_id: input
+                .api_provider_id
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
             custom_command: normalized_custom_cmd,
             extra_env: normalized_extra_env,
             tags: normalized_tags,
@@ -1735,6 +1743,212 @@ fn set_ui_language(lang: String, app: AppHandle) -> Result<String, String> {
     Ok(saved)
 }
 
+#[derive(Serialize)]
+struct ApiProviderItem {
+    id: String,
+    name: String,
+    base_url: String,
+    api_key: String,
+    masked_key: String,
+    model: String,
+    site_url: Option<String>,
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveApiProviderInput {
+    id: Option<String>,
+    name: String,
+    base_url: String,
+    api_key: String,
+    model: String,
+    site_url: Option<String>,
+    note: Option<String>,
+}
+
+#[tauri::command]
+fn list_api_providers() -> Result<Vec<ApiProviderItem>, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(cfg
+        .api_providers
+        .into_iter()
+        .map(|p| ApiProviderItem {
+            masked_key: antipod_core::mask_secret_key(&p.api_key),
+            id: p.id,
+            name: p.name,
+            base_url: p.base_url,
+            api_key: p.api_key,
+            model: p.model,
+            site_url: p.site_url,
+            note: p.note,
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn save_api_provider(
+    input: SaveApiProviderInput,
+    state: State<'_, AppState>,
+) -> Result<Vec<ApiProviderItem>, String> {
+    let name = input.name.trim().to_string();
+    let base_url = input.base_url.trim().to_string();
+    let model = input.model.trim().to_string();
+    if name.is_empty() || base_url.is_empty() || model.is_empty() {
+        return Err("Название, Base URL и Model ID обязательны".to_string());
+    }
+    let id = input
+        .id
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            format!("api-{ts}")
+        });
+    let site_url = input
+        .site_url
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let note = input
+        .note
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    antipod_core::upsert_api_provider(antipod_core::ApiProviderEntry {
+        id,
+        name: name.clone(),
+        base_url,
+        api_key: input.api_key.trim().to_string(),
+        model,
+        site_url,
+        note,
+    })
+    .map_err(|e| e.to_string())?;
+    append_log(&state, format!("API Агент: сохранён провайдер \"{name}\""));
+    list_api_providers()
+}
+
+#[tauri::command]
+fn delete_api_provider(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<ApiProviderItem>, String> {
+    antipod_core::remove_api_provider(id.trim()).map_err(|e| e.to_string())?;
+    append_log(&state, format!("API Агент: удалён провайдер {id}"));
+    list_api_providers()
+}
+
+#[tauri::command]
+fn import_custom_models(state: State<'_, AppState>) -> Result<usize, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let count = antipod_core::import_custom_models_providers(&cfg).map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("API Агент: импортировано провайдеров из Custom Models: {count}"),
+    );
+    Ok(count)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err("Разрешены только URL начинающиеся с http:// или https://".to_string());
+    }
+    open_url_in_browser(trimmed)
+}
+
+fn resolve_agent_proxy_url(
+    state: &AppState,
+    cfg: &antipod_core::AppConfig,
+    proxy_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(pid) = proxy_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let entry = cfg
+        .proxy_pool
+        .iter()
+        .find(|p| p.id == pid)
+        .ok_or_else(|| format!("Прокси '{pid}' не найден в пуле"))?;
+    let bridge_key = format!("__api_agent_{pid}");
+    ensure_proxy_url(state, &bridge_key, Some(&entry.url))
+}
+
+#[tauri::command]
+async fn test_api_provider(
+    provider_id: String,
+    proxy_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::ApiProviderTestResult, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let provider = cfg
+        .api_providers
+        .iter()
+        .find(|p| p.id == provider_id.trim())
+        .cloned()
+        .ok_or_else(|| format!("API провайдер '{provider_id}' не найден"))?;
+    let local_proxy = resolve_agent_proxy_url(&state, &cfg, proxy_id.as_deref())?;
+    let name = provider.name.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        antipod_core::test_api_provider(&provider, local_proxy.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока теста API: {e}"))?
+    .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!("API Агент: тест \"{name}\" OK ({} мс)", res.latency_ms),
+    );
+    Ok(res)
+}
+
+#[tauri::command]
+async fn run_api_agent_task(
+    provider_id: String,
+    workspace_path: String,
+    prompt: String,
+    scope: Option<String>,
+    proxy_id: Option<String>,
+    task_id: Option<i64>,
+    assignee_name: Option<String>,
+    allow_write: bool,
+    allow_shell: bool,
+    max_steps: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::ApiAgentRunResult, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let local_proxy = resolve_agent_proxy_url(&state, &cfg, proxy_id.as_deref())?;
+    let req = antipod_core::ApiAgentRunRequest {
+        provider_id,
+        workspace_path,
+        prompt,
+        scope,
+        proxy_url: local_proxy,
+        task_id,
+        assignee_name,
+        allow_write,
+        allow_shell,
+        max_steps,
+    };
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        antipod_core::run_api_agent(&cfg, &req)
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока API Агента: {e}"))?
+    .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!(
+            "API Агент ({} / {}): завершено за {} шагов ({} мс)",
+            res.provider_name, res.model, res.steps_taken, res.latency_ms
+        ),
+    );
+    Ok(res)
+}
+
 #[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
@@ -1884,6 +2098,13 @@ pub fn run() {
             list_proxy_pool,
             save_proxy_pool_entry,
             delete_proxy_pool_entry,
+            list_api_providers,
+            save_api_provider,
+            delete_api_provider,
+            import_custom_models,
+            open_external_url,
+            test_api_provider,
+            run_api_agent_task,
             list_workspaces,
             save_workspace,
             delete_workspace,

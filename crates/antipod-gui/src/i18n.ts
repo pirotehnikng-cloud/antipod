@@ -168,6 +168,12 @@ export const NAV_LABELS: Record<
     tipRu: "Общий пул прокси: добавление, проверка и привязка к профилям",
     tipEn: "Shared proxy pool: add, batch-test, and bind to profiles",
   },
+  api_agent: {
+    ru: "API Агент",
+    en: "API Agent",
+    tipRu: "Встроенный AI-агент по API-ключам: DeepSeek, OpenRouter, акционные сайты, импорт providers.json и запуск в проекте",
+    tipEn: "Built-in API key AI agent: DeepSeek, OpenRouter, promo sites, providers.json import, and project execution",
+  },
   team: {
     ru: "Команда",
     en: "Team",

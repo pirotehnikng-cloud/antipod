@@ -5,6 +5,16 @@
 
 ---
 
+## [v3.6.0] — 2026-12-31
+
+### Добавлено (Встроенный API Агент — замена внешнего OpenCode)
+- **Реестр API-ключей и промо-сайтов (`config.rs` + `api_agent.rs`):** добавлена структура `ApiProviderEntry` (`name`, `base_url`, `api_key`, `model`, `site_url`, `note`), пресеты для **DeepSeek**, **OpenRouter**, **Groq**, **NVIDIA NIM**, **Google AI Studio (OpenAI-compat)**, **Ollama Local** и **своих промо-сайтов**, кнопка перехода на сайт акции (`Site ↗`) и тест API в 1 клик.
+- **Автоимпорт из Custom Models (`providers.json`):** кнопка **«Импорт Custom Models»** сканирует `providers.json` в основном и изолированных профилях и переносит готовые модели и ключи в AntiPod.
+- **Встроенный автономный API Агент с инструментами (`api_agent.rs` + Tauri `run_api_agent_task`):** выполняет задачи прямо по выбранной папке проекта с песочницей пути, поддержкой чтения/поиска/правки файлов (`list_dir`, `read_file`, `search_text`, `write_file`, `edit_file`), опционального терминала (`run_command`), общей памяти (`memory_search` / `memory_save`), задач **Команды 2.0**, прокси из пула через `ProxyBridge` и автоматическим fallback на прямой чат, если провайдер не поддерживает `tools`.
+- **Привязка API-провайдера к CLI-профилям (`launcher.rs` + `ProfileModal`):** выбранный провайдер автоматически подставляет `OPENAI_API_KEY`, `OPENAI_BASE_URL` и `OPENAI_MODEL` (плюс `OPENROUTER_API_KEY` / `DEEPSEEK_API_KEY`) при запуске CLI-профилей.
+
+---
+
 ## [v3.5.0] — 2026-12-30
 
 ### Добавлено (Двуязычный интерфейс `RU / EN` + автоопределение языка Windows)

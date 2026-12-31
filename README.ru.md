@@ -203,11 +203,22 @@
 
 </details>
 
+<details>
+<summary><b>14. Встроенный API Агент (DeepSeek, OpenRouter, промо-сайты и импорт `providers.json`) (`v3.6.0`)</b></summary>
+<br>
+
+- **Реестр API-ключей и акционных сайтов (вкладка `API Агент`):** добавляйте любые OpenAI-совместимые провайдеры (пресеты для **DeepSeek**, **OpenRouter**, **Groq**, **NVIDIA NIM**, **Google AI Studio**, **Ollama Local** и свои промо-сайты) с **Base URL**, **Model ID**, **API-ключом** и кнопкой перехода **Сайт ↗** на страницу акции или биллинга.
+- **Импорт `Custom Models` в 1 клик (`providers.json`):** автоматическое сканирование и перенос ключей и моделей из плагина Custom Models во встроенный агент AntiPod.
+- **Автономный агент над папкой проекта (вместо внешнего OpenCode):** работает по выбранной папке с безопасной песочницей инструментов (`list_dir`, `read_file`, `search_text`, опционально `write_file`/`edit_file` и `run_command`), общей памятью `antipod-memory`, задачами **Команды 2.0**, маршрутизацией через пул прокси и авто-откатом в режим прямого ответа, если модель не поддерживает `tools`.
+- **Привязка к CLI-профилям:** при желании выберите сохранённый API-провайдер прямо в настройках профиля для автоподстановки `OPENAI_API_KEY`, `OPENAI_BASE_URL` и `OPENAI_MODEL`.
+
+</details>
+
 ---
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v3.5.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v3.6.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* Перейдите в **Настройки → Антидетект-браузер (Local API)**, выберите браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.
