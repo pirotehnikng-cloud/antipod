@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use antipod_core::{EngineKind, LaunchMode, ProfileConfig};
 use serde::{Deserialize, Serialize};
@@ -21,11 +23,51 @@ struct ActiveBridge {
     bridge: antipod_core::ProxyBridge,
 }
 
-#[derive(Default)]
 struct AppState {
     running: Mutex<HashMap<String, antipod_core::RunningInstance>>,
     bridges: Mutex<HashMap<String, ActiveBridge>>,
     logs: Mutex<Vec<String>>,
+    minimize_to_tray: AtomicBool,
+    close_to_tray: AtomicBool,
+    last_tray_restore: Mutex<Option<Instant>>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            running: Mutex::new(HashMap::new()),
+            bridges: Mutex::new(HashMap::new()),
+            logs: Mutex::new(Vec::new()),
+            minimize_to_tray: AtomicBool::new(true),
+            close_to_tray: AtomicBool::new(false),
+            last_tray_restore: Mutex::new(None),
+        }
+    }
+}
+
+fn hide_main_to_tray(app: &AppHandle) -> Result<(), String> {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(true);
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_skip_taskbar(true);
+        win.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(mut guard) = state.last_tray_restore.lock() {
+            *guard = Some(Instant::now());
+        }
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_skip_taskbar(false);
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 fn append_log(state: &AppState, msg: impl Into<String>) {
@@ -1268,15 +1310,41 @@ fn prepare_antigravity_update(app: AppHandle, state: State<'_, AppState>) -> Res
     Ok(msg)
 }
 
+#[derive(Serialize)]
+struct TraySettingsState {
+    minimize_to_tray: bool,
+    close_to_tray: bool,
+}
+
 #[tauri::command]
 fn hide_to_tray(app: AppHandle) -> Result<(), String> {
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_visible(true);
-    }
-    if let Some(win) = app.get_webview_window("main") {
-        win.hide().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    hide_main_to_tray(&app)
+}
+
+#[tauri::command]
+fn get_tray_settings() -> Result<TraySettingsState, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(TraySettingsState {
+        minimize_to_tray: cfg.minimize_to_tray,
+        close_to_tray: cfg.close_to_tray,
+    })
+}
+
+#[tauri::command]
+fn set_tray_settings(
+    minimize_to_tray: bool,
+    close_to_tray: bool,
+    state: State<'_, AppState>,
+) -> Result<TraySettingsState, String> {
+    antipod_core::save_tray_behavior(minimize_to_tray, close_to_tray).map_err(|e| e.to_string())?;
+    state
+        .minimize_to_tray
+        .store(minimize_to_tray, Ordering::SeqCst);
+    state.close_to_tray.store(close_to_tray, Ordering::SeqCst);
+    Ok(TraySettingsState {
+        minimize_to_tray,
+        close_to_tray,
+    })
 }
 
 #[tauri::command]
@@ -1973,9 +2041,21 @@ pub fn run() {
         ))
         .manage(AppState::default())
         .setup(|app| {
+            let cfg = antipod_core::load_config().unwrap_or_default();
+            if let Some(state) = app.try_state::<AppState>() {
+                state
+                    .minimize_to_tray
+                    .store(cfg.minimize_to_tray, Ordering::SeqCst);
+                state.close_to_tray.store(cfg.close_to_tray, Ordering::SeqCst);
+            }
+
             let start_minimized = std::env::args().any(|arg| arg == "--minimized");
-            if !start_minimized {
-                if let Some(win) = app.get_webview_window("main") {
+            if let Some(win) = app.get_webview_window("main") {
+                if start_minimized {
+                    let _ = win.set_skip_taskbar(true);
+                    let _ = win.hide();
+                } else {
+                    let _ = win.set_skip_taskbar(false);
                     let _ = win.show();
                 }
             }
@@ -2014,11 +2094,7 @@ pub fn run() {
                     }
                     match id {
                         "show" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.unminimize();
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
+                            show_main_window(app);
                         }
                         "autostart" => {
                             let manager = app.autolaunch();
@@ -2035,26 +2111,28 @@ pub fn run() {
                         }
                         "stop_all" => stop_all_instances(app),
                         "quit" => {
+                            if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                                let _ = tray.set_visible(false);
+                            }
                             stop_all_instances(app);
                             app.exit(0);
                         }
                         _ => {}
                     }
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
-                    } = event
-                    {
-                        let app = tray.app_handle();
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.unminimize();
-                            let _ = win.show();
-                            let _ = win.set_focus();
-                        }
                     }
+                    | TrayIconEvent::DoubleClick {
+                        button: MouseButton::Left,
+                        ..
+                    } => {
+                        show_main_window(tray.app_handle());
+                    }
+                    _ => {}
                 })
                 .build(app)?;
 
@@ -2063,9 +2141,51 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|_window, event| {
-            if let WindowEvent::CloseRequested { .. } = event {
-                // Close cleanly instead of hiding to tray so the process never hangs in background
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Resized(size) => {
+                    let app = window.app_handle();
+                    let Some(state) = app.try_state::<AppState>() else {
+                        return;
+                    };
+                    if !state.minimize_to_tray.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let recently_restored = state
+                        .last_tray_restore
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .is_some_and(|t| t.elapsed() < Duration::from_millis(450));
+                    if recently_restored {
+                        return;
+                    }
+                    let is_min = (size.width == 0 && size.height == 0)
+                        || window.is_minimized().unwrap_or(false);
+                    if is_min && window.is_visible().unwrap_or(true) {
+                        let _ = hide_main_to_tray(app);
+                    }
+                }
+                WindowEvent::CloseRequested { api, .. } => {
+                    let app = window.app_handle();
+                    let close_to_tray = app
+                        .try_state::<AppState>()
+                        .map(|s| s.close_to_tray.load(Ordering::SeqCst))
+                        .unwrap_or(false);
+                    if close_to_tray {
+                        api.prevent_close();
+                        let _ = hide_main_to_tray(app);
+                    } else {
+                        if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                            let _ = tray.set_visible(false);
+                        }
+                        app.exit(0);
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -2134,6 +2254,8 @@ pub fn run() {
             get_ui_language,
             set_ui_language,
             hide_to_tray,
+            get_tray_settings,
+            set_tray_settings,
             self_update_antipod,
             open_releases,
             reindex_memory_chats,

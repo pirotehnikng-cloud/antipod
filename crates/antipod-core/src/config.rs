@@ -147,6 +147,10 @@ pub struct AppConfig {
     pub gemini_api_key: Option<String>,
     #[serde(default)]
     pub ui_language: Option<String>,
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    #[serde(default)]
+    pub close_to_tray: bool,
     #[serde(default)]
     pub antidetect_provider: AntidetectProvider,
     #[serde(default = "default_mostlogin_api_url")]
@@ -176,6 +180,8 @@ impl Default for AppConfig {
             enable_ru_patch: false,
             gemini_api_key: None,
             ui_language: None,
+            minimize_to_tray: true,
+            close_to_tray: false,
             antidetect_provider: AntidetectProvider::MostLogin,
             mostlogin_api_url: default_mostlogin_api_url(),
             mostlogin_api_token: None,
@@ -518,6 +524,14 @@ pub fn save_ui_language(lang: Option<String>) -> Result<Option<String>, CoreErro
     cfg.ui_language = normalized.clone();
     save_config(&cfg)?;
     Ok(normalized)
+}
+
+pub fn save_tray_behavior(minimize_to_tray: bool, close_to_tray: bool) -> Result<(), CoreError> {
+    let mut cfg = load_config()?;
+    cfg.minimize_to_tray = minimize_to_tray;
+    cfg.close_to_tray = close_to_tray;
+    save_config(&cfg)?;
+    Ok(())
 }
 
 pub fn detect_windows_ui_language() -> &'static str {

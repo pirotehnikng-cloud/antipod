@@ -466,11 +466,13 @@ export default function App() {
   const [profiles, setProfiles] = useState<ProfileStatus[]>([]);
   const [autostart, setAutostart] = useState(false);
   const [interceptOauth, setInterceptOauth] = useState(true);
+  const [minimizeToTray, setMinimizeToTray] = useState(true);
+  const [closeToTray, setCloseToTray] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.6.0");
+  const [appVersion, setAppVersion] = useState("3.6.1");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -685,6 +687,7 @@ export default function App() {
         eventList,
         lockList,
         apiList,
+        trayCfg,
       ] = await Promise.all([
         invoke<ProfileStatus[]>("list_profiles"),
         invoke<boolean>("get_autostart"),
@@ -699,7 +702,12 @@ export default function App() {
         invoke<TeamEvent[]>("list_team_events", { limit: 30 }),
         invoke<FileLockInfo[]>("list_file_locks", { scope: null }),
         invoke<ApiProviderItem[]>("list_api_providers"),
+        invoke<{ minimize_to_tray: boolean; close_to_tray: boolean }>(
+          "get_tray_settings"
+        ),
       ]);
+      setMinimizeToTray(trayCfg.minimize_to_tray);
+      setCloseToTray(trayCfg.close_to_tray);
       setProxyPool(poolList);
       setWorkspaces(wsList);
       setStoreItems(storeList);
@@ -2446,6 +2454,24 @@ export default function App() {
     }
   }
 
+  async function handleSaveTrayBehavior(nextMin: boolean, nextClose: boolean) {
+    try {
+      const saved = await invoke<{
+        minimize_to_tray: boolean;
+        close_to_tray: boolean;
+      }>("set_tray_settings", {
+        minimizeToTray: nextMin,
+        closeToTray: nextClose,
+      });
+      setMinimizeToTray(saved.minimize_to_tray);
+      setCloseToTray(saved.close_to_tray);
+    } catch (err) {
+      setStatusMsg(
+        `${tr(lang, "Ошибка настроек трея", "Tray setting error")}: ${String(err)}`
+      );
+    }
+  }
+
   async function handleToggleInterceptOauth() {
     try {
       const next = !interceptOauth;
@@ -2951,8 +2977,12 @@ export default function App() {
             onClick={handleHideToTray}
             title={tr(
               lang,
-              "Свернуть окно в системный трей (крестик × закрывает программу полностью)",
-              "Minimize to system tray (× button exits cleanly)"
+              closeToTray
+                ? "Свернуть окно в системный трей (крестик × тоже прячет в трей; выход — из меню трея)"
+                : "Свернуть окно в системный трей (минимизация _ тоже прячет в трей, а × закрывает программу)",
+              closeToTray
+                ? "Minimize to system tray (× also hides to tray; exit via tray menu)"
+                : "Minimize to system tray (_ also hides to tray; × exits cleanly)"
             )}
           >
             {tr(lang, "В трей", "To Tray")}
@@ -5327,6 +5357,38 @@ export default function App() {
                       onChange={handleToggleWatchMode}
                     />
                     <span>{tr(lang, "Мониторинг прокси и сбоев", "Proxy & crash monitor")}</span>
+                  </label>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={minimizeToTray}
+                      onChange={(e) =>
+                        handleSaveTrayBehavior(e.target.checked, closeToTray)
+                      }
+                    />
+                    <span>
+                      {tr(
+                        lang,
+                        "Сворачивать в трей при минимизации (_)",
+                        "Hide to tray on minimize (_)"
+                      )}
+                    </span>
+                  </label>
+                  <label className="toggle">
+                    <input
+                      type="checkbox"
+                      checked={closeToTray}
+                      onChange={(e) =>
+                        handleSaveTrayBehavior(minimizeToTray, e.target.checked)
+                      }
+                    />
+                    <span>
+                      {tr(
+                        lang,
+                        "Сворачивать в трей при закрытии (×)",
+                        "Hide to tray on close (×)"
+                      )}
+                    </span>
                   </label>
                 </div>
                 <div className="toolbar">
