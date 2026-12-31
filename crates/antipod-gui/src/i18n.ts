@@ -143,6 +143,7 @@ export const NAV_LABELS: Record<
   | "workspaces"
   | "engines"
   | "proxies"
+  | "api_agent"
   | "team"
   | "memory"
   | "store"
