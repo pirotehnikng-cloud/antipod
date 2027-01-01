@@ -632,17 +632,24 @@ fn find_uv_exe() -> Option<PathBuf> {
 }
 
 fn winget_output_is_already_installed(exit_code: i32, log: &str) -> bool {
-    if exit_code == -1978335189 {
+    if matches!(exit_code, -1978335189 | -1978335135 | -1978335212) {
         return true;
     }
     let low = log.to_ascii_lowercase();
     low.contains("already installed")
         || low.contains("no available upgrade found")
+        || low.contains("no newer package versions")
         || low.contains("не найдено применимых обновлений")
+        || low.contains("найден уже установленный пакет")
+        || low.contains("более новых версий")
         || low.contains("уже установлен")
 }
 
-fn run_winget_install(package_id: &str, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
+fn run_winget_install(
+    package_id: &str,
+    proxy_url: Option<&str>,
+    prefer_upgrade: bool,
+) -> Result<(bool, i32, String), CoreError> {
     let winget = find_winget_exe().ok_or_else(|| {
         CoreError::BinaryNotFound(
             "Менеджер пакетов winget не найден в Windows (установите App Installer из Microsoft Store).".to_string(),
@@ -650,12 +657,13 @@ fn run_winget_install(package_id: &str, proxy_url: Option<&str>) -> Result<(bool
     })?;
     let mut cmd = Command::new(winget);
     cmd.args([
-        "install",
+        if prefer_upgrade { "upgrade" } else { "install" },
         "--id",
         package_id,
         "-e",
         "--accept-source-agreements",
         "--accept-package-agreements",
+        "--disable-interactivity",
     ]);
     if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.args(["--proxy", px]);
@@ -671,15 +679,31 @@ fn curl_download_to(url: &str, dest: &Path, proxy_url: Option<&str>) -> Result<S
         std::fs::create_dir_all(parent)?;
     }
     let mut cmd = Command::new("curl");
-    cmd.args(["-fSL", "--ssl-no-revoke", "--connect-timeout", "20", "--max-time", "600"]);
+    cmd.args([
+        "-fsSL",
+        "--ssl-no-revoke",
+        "-C",
+        "-",
+        "--connect-timeout",
+        "20",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "45",
+    ]);
     if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.args(["--proxy", px]);
     }
     cmd.arg(url).arg("-o").arg(dest);
     let (ok, code, log) = run_captured(cmd)?;
     if !ok {
+        let proxy_hint = if proxy_url.map(str::trim).unwrap_or("").is_empty() && (code == 28 || code == 7 || code == 35) {
+            " Совет: выберите рабочий прокси в списке сверху — CDN может резать скорость напрямую."
+        } else {
+            ""
+        };
         return Err(CoreError::Process(format!(
-            "Ошибка скачивания {url} (код {code}): {log}"
+            "Ошибка скачивания {url} (код {code}): {log}{proxy_hint}"
         )));
     }
     Ok(log)
@@ -694,7 +718,7 @@ fn local_bin_dir() -> Result<PathBuf, CoreError> {
 }
 
 fn run_direct_fallback(fb: DirectFallback, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
-    let stage = env::temp_dir().join(format!("antipod_direct_inst_{}", std::process::id()));
+    let stage = env::temp_dir().join("antipod_inst_cache");
     let _ = std::fs::create_dir_all(&stage);
     match fb {
         DirectFallback::Exe { url, file_name } => {
@@ -800,6 +824,44 @@ fn run_uv_or_pip_install(pkg: &str, proxy_url: Option<&str>) -> Result<(bool, i3
     run_captured(cmd)
 }
 
+fn run_winget_with_fallbacks(
+    winget_id: &str,
+    npm_fallback: Option<&'static str>,
+    direct_fallback: Option<DirectFallback>,
+    proxy_url: Option<&str>,
+    prefer_upgrade: bool,
+) -> Result<(bool, i32, String), CoreError> {
+    let primary_note = match run_winget_install(winget_id, proxy_url, prefer_upgrade) {
+        Ok(res) if res.0 => return Ok(res),
+        Ok(res) => format!("winget (exit {}): {}", res.1, res.2),
+        Err(e) => format!("winget: {e}"),
+    };
+
+    let mut notes = vec![primary_note];
+    if let Some(npm_pkg) = npm_fallback {
+        match run_npm_install(npm_pkg, proxy_url) {
+            Ok(res) if res.0 => {
+                notes.push(format!("npm fallback OK:\n{}", res.2));
+                return Ok((true, 0, notes.join("\n\n")));
+            }
+            Ok(res) => notes.push(format!("npm (exit {}): {}", res.1, res.2)),
+            Err(e) => notes.push(format!("npm: {e}")),
+        }
+    }
+
+    if let Some(fb) = direct_fallback {
+        match run_direct_fallback(fb, proxy_url) {
+            Ok(res) => {
+                notes.push(format!("direct download:\n{}", res.2));
+                return Ok((res.0, res.1, notes.join("\n\n")));
+            }
+            Err(e) => notes.push(e.to_string()),
+        }
+    }
+
+    Err(CoreError::Process(notes.join("\n\n")))
+}
+
 pub fn install_tool(
     cfg: &AppConfig,
     id: &str,
@@ -810,52 +872,19 @@ pub fn install_tool(
         .find(|s| s.id == id.trim())
         .ok_or_else(|| CoreError::Config(format!("Неизвестный пакет '{id}'")))?;
 
+    let already_installed = detect_tool_path(spec, cfg).is_some();
     let (ok, exit_code, log) = match spec.strategy {
         InstallStrategy::Winget {
             id: winget_id,
             npm_fallback,
             direct_fallback,
-        } => {
-            match run_winget_install(winget_id, proxy_url) {
-                Ok(res) if res.0 => res,
-                Ok(res) => {
-                    if let Some(npm_pkg) = npm_fallback {
-                        if let Ok(npm_res) = run_npm_install(npm_pkg, proxy_url) {
-                            (
-                                npm_res.0,
-                                npm_res.1,
-                                format!("winget exit {}:\n{}\n\n--- npm fallback ---\n{}", res.1, res.2, npm_res.2),
-                            )
-                        } else if let Some(fb) = direct_fallback {
-                            let fb_res = run_direct_fallback(fb, proxy_url)?;
-                            (fb_res.0, fb_res.1, format!("winget exit {}:\n{}\n\n--- direct fallback ---\n{}", res.1, res.2, fb_res.2))
-                        } else {
-                            res
-                        }
-                    } else if let Some(fb) = direct_fallback {
-                        let fb_res = run_direct_fallback(fb, proxy_url)?;
-                        (fb_res.0, fb_res.1, format!("winget exit {}:\n{}\n\n--- direct fallback ---\n{}", res.1, res.2, fb_res.2))
-                    } else {
-                        res
-                    }
-                }
-                Err(e) => {
-                    if let Some(npm_pkg) = npm_fallback {
-                        if let Ok(npm_res) = run_npm_install(npm_pkg, proxy_url) {
-                            npm_res
-                        } else if let Some(fb) = direct_fallback {
-                            run_direct_fallback(fb, proxy_url)?
-                        } else {
-                            return Err(e);
-                        }
-                    } else if let Some(fb) = direct_fallback {
-                        run_direct_fallback(fb, proxy_url)?
-                    } else {
-                        return Err(e);
-                    }
-                }
-            }
-        }
+        } => run_winget_with_fallbacks(
+            winget_id,
+            npm_fallback,
+            direct_fallback,
+            proxy_url,
+            already_installed,
+        )?,
         InstallStrategy::Npm(pkg) => run_npm_install(pkg, proxy_url)?,
         InstallStrategy::UvOrPip(pkg) => run_uv_or_pip_install(pkg, proxy_url)?,
         InstallStrategy::WebsiteOnly => {
