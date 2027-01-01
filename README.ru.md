@@ -214,11 +214,20 @@
 
 </details>
 
+<details>
+<summary><b>15. Встроенный установщик IDE и AI-агентов с поддержкой прокси (`v3.7.0`)</b></summary>
+<br>
+
+- **Единый центр установки на чистую Windows (вкладка `Установщик`):** автопроверка наличия и установка в 1 клик **Google Antigravity**, **Cursor**, **Kiro**, **VS Code**, **Windsurf**, **Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode CLI**, **Goose CLI**, **Aider**, **DeepCode CLI (DeepSeek)**, **Ollama**, **Git**, **Node.js LTS** и **`uv`** (`winget`, `npm`, `uv`/`pip` или официальный сайт).
+- **Загрузка через прокси из Пула:** маршрутизация `winget --proxy`, `npm` и `uv` через выбранный прокси (`ProxyBridge`), а после установки — кнопка **«+ Профиль»** прямо на карточке агента.
+
+</details>
+
 ---
 
 ## 🚀 Быстрый старт
 
-1. Скачайте свежий архив **`AntiPod-v3.6.1-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
+1. Скачайте свежий архив **`AntiPod-v3.7.0-windows-x64-portable.zip`** со страницы [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) и распакуйте в удобную папку (например, `C:\AntiPod`).
 2. *(Опционально)* Для портативного режима убедитесь, что рядом с `AntiPod.exe` лежит файл `portable.flag`.
 3. Запустите `AntiPod.exe`.
 4. *(Для пользователей антидетект-браузеров)* Перейдите в **Настройки → Антидетект-браузер (Local API)**, выберите браузер (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere или Multilogin), при необходимости укажите API-токен и нажмите **Загрузить профили**.

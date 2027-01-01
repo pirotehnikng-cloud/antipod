@@ -29,6 +29,7 @@ type V3Section =
   | "team"
   | "memory"
   | "store"
+  | "installer"
   | "activity"
   | "settings";
 type EnginesViewMode = "grid" | "table";
@@ -84,6 +85,31 @@ interface ApiAgentRunResult {
   latency_ms: number;
   used_tools: boolean;
   steps: AgentStepTrace[];
+}
+
+interface InstallerItemStatus {
+  id: string;
+  name: string;
+  category: "ide" | "cli" | "runtime";
+  description_ru: string;
+  description_en: string;
+  installed: boolean;
+  detected_path: string | null;
+  install_method: string;
+  install_hint: string;
+  website_url: string;
+  engine_hint: EngineKind | null;
+  command_hint: string | null;
+  installable: boolean;
+}
+
+interface InstallRunResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  exit_code: number;
+  log: string;
+  detected_path: string | null;
 }
 
 const API_PROVIDER_PRESETS: {
@@ -472,7 +498,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.6.1");
+  const [appVersion, setAppVersion] = useState("3.7.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -483,6 +509,7 @@ export default function App() {
       saved === "team" ||
       saved === "memory" ||
       saved === "store" ||
+      saved === "installer" ||
       saved === "activity" ||
       saved === "settings"
     ) {
@@ -525,6 +552,15 @@ export default function App() {
   const [agentAllowShell, setAgentAllowShell] = useState(false);
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentResult, setAgentResult] = useState<ApiAgentRunResult | null>(null);
+  const [installerItems, setInstallerItems] = useState<InstallerItemStatus[]>([]);
+  const [installerCategory, setInstallerCategory] = useState<
+    "all" | "ide" | "cli" | "runtime"
+  >("all");
+  const [installerProxyId, setInstallerProxyId] = useState("");
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [installResult, setInstallResult] = useState<InstallRunResult | null>(
+    null
+  );
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [editingWsId, setEditingWsId] = useState<string | null>(null);
   const [wsName, setWsName] = useState("");
@@ -688,6 +724,7 @@ export default function App() {
         lockList,
         apiList,
         trayCfg,
+        instList,
       ] = await Promise.all([
         invoke<ProfileStatus[]>("list_profiles"),
         invoke<boolean>("get_autostart"),
@@ -705,9 +742,11 @@ export default function App() {
         invoke<{ minimize_to_tray: boolean; close_to_tray: boolean }>(
           "get_tray_settings"
         ),
+        invoke<InstallerItemStatus[]>("list_installer_items"),
       ]);
       setMinimizeToTray(trayCfg.minimize_to_tray);
       setCloseToTray(trayCfg.close_to_tray);
+      setInstallerItems(instList);
       setProxyPool(poolList);
       setWorkspaces(wsList);
       setStoreItems(storeList);
@@ -1506,6 +1545,60 @@ export default function App() {
       setStatusMsg(`${tr(lang, "Ошибка сохранения в память", "Memory save error")}: ${String(err)}`);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleInstallEnvironmentTool(item: InstallerItemStatus) {
+    if (!item.installable) {
+      await handleOpenExternalUrl(item.website_url);
+      return;
+    }
+    setInstallingId(item.id);
+    setInstallResult(null);
+    setStatusMsg(
+      tr(
+        lang,
+        `Установка «${item.name}» запущена (${item.install_method})...`,
+        `Installing "${item.name}" (${item.install_method})...`
+      )
+    );
+    try {
+      const res = await invoke<InstallRunResult>("install_environment_tool", {
+        id: item.id,
+        proxyId: installerProxyId || null,
+      });
+      setInstallResult(res);
+      setStatusMsg(
+        res.ok
+          ? tr(
+              lang,
+              `«${item.name}» установлен/обновлён успешно`,
+              `"${item.name}" installed/updated successfully`
+            )
+          : tr(
+              lang,
+              `Установка «${item.name}» завершилась с кодом ${res.exit_code}`,
+              `"${item.name}" install exited with code ${res.exit_code}`
+            )
+      );
+      await refresh();
+    } catch (err) {
+      setStatusMsg(
+        `${tr(lang, "Ошибка установки", "Install error")}: ${String(err)}`
+      );
+    } finally {
+      setInstallingId(null);
+    }
+  }
+
+  function handleCreateProfileFromInstaller(item: InstallerItemStatus) {
+    handleOpenNewProfileModal();
+    setNewName(item.id.replace("_", "-"));
+    if (item.engine_hint) {
+      setNewEngine(item.engine_hint);
+    }
+    if (item.engine_hint === "custom_cli" && item.command_hint) {
+      setNewCustomCommand(item.command_hint);
     }
   }
 
@@ -3011,6 +3104,7 @@ export default function App() {
                 ["team", agentTasks.filter((t) => t.status !== "done").length],
                 ["memory", memoryCards.length],
                 ["store", storeItems.length],
+                ["installer", installerItems.filter((i) => i.installed).length],
                 ["activity", logs.length],
               ] as [keyof typeof NAV_LABELS, number][]
             ).map(([sec, count]) => (
@@ -3227,6 +3321,17 @@ export default function App() {
                     disabled={busy}
                   >
                     {tr(lang, "+ Профиль", "+ Profile")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSection("installer")}
+                    title={tr(
+                      lang,
+                      "Установить Google Antigravity, Cursor, Claude Code, Codex, Gemini CLI и другие агенты",
+                      "Install Google Antigravity, Cursor, Claude Code, Codex, Gemini CLI, and more"
+                    )}
+                  >
+                    {tr(lang, "⬇ Установщик", "⬇ Installer")}
                   </button>
                   <button
                     type="button"
@@ -5159,6 +5264,212 @@ export default function App() {
             );
           })()}
 
+          {/* 5.7 BUILT-IN ENVIRONMENT & AGENTS INSTALLER */}
+          {v3Section === "installer" && (
+            <>
+              <div className="v3-section-head">
+                <div>
+                  <h2>
+                    {tr(
+                      lang,
+                      "Установщик IDE и AI-агентов",
+                      "IDE & AI Agents Installer"
+                    )}
+                  </h2>
+                  <p className="v3-section-sub">
+                    {tr(
+                      lang,
+                      "Скачайте один AntiPod на чистую Windows и установите Antigravity, Cursor, Claude Code, Codex, Gemini CLI, Ollama и Git в 1 клик (можно через прокси)",
+                      "Download AntiPod on a fresh Windows PC and install Antigravity, Cursor, Claude Code, Codex, Gemini CLI, Ollama, and Git in 1 click (proxy supported)"
+                    )}
+                  </p>
+                </div>
+                <div className="toolbar">
+                  <button
+                    type="button"
+                    onClick={() => void refresh()}
+                    disabled={installingId !== null}
+                  >
+                    {tr(lang, "Обновить статус", "Refresh Status")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="panel-box">
+                <div
+                  className="form-row"
+                  style={{ justifyContent: "space-between", alignItems: "center" }}
+                >
+                  <div className="store-pills">
+                    {(
+                      [
+                        ["all", `${tr(lang, "Все", "All")} (${installerItems.length})`],
+                        [
+                          "ide",
+                          `AI-IDE (${installerItems.filter((i) => i.category === "ide").length})`,
+                        ],
+                        [
+                          "cli",
+                          `${tr(lang, "CLI Агенты", "CLI Agents")} (${installerItems.filter((i) => i.category === "cli").length})`,
+                        ],
+                        [
+                          "runtime",
+                          `${tr(lang, "Локальный AI / Среда", "Local AI / Runtime")} (${installerItems.filter((i) => i.category === "runtime").length})`,
+                        ],
+                      ] as ["all" | "ide" | "cli" | "runtime", string][]
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`store-pill ${installerCategory === key ? "active" : ""}`}
+                        onClick={() => setInstallerCategory(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <select
+                    value={installerProxyId}
+                    onChange={(e) => setInstallerProxyId(e.target.value)}
+                    title={tr(
+                      lang,
+                      "Прокси для скачивания инсталляторов и npm-пакетов",
+                      "Proxy for downloading installers and npm packages"
+                    )}
+                  >
+                    <option value="">
+                      {tr(lang, "Скачивать напрямую (без прокси)", "Direct download (no proxy)")}
+                    </option>
+                    {proxyPool.map((px) => (
+                      <option key={px.id} value={px.id}>
+                        {tr(lang, "Прокси", "Proxy")}: {px.name} ({px.masked})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <section className="grid-v3" style={{ marginTop: 10 }}>
+                {installerItems
+                  .filter((item) =>
+                    installerCategory === "all"
+                      ? true
+                      : item.category === installerCategory
+                  )
+                  .map((item) => {
+                    const isWorking = installingId === item.id;
+                    const catLabel =
+                      item.category === "ide"
+                        ? "IDE"
+                        : item.category === "cli"
+                          ? "CLI"
+                          : tr(lang, "Среда", "Runtime");
+                    return (
+                      <div key={item.id} className="card">
+                        <div className="card-head">
+                          <div className="card-title">
+                            <span className="engine-badge">{catLabel}</span>
+                            <strong>{item.name}</strong>
+                          </div>
+                          <span
+                            className={item.installed ? "pill running" : "pill stopped"}
+                          >
+                            {item.installed
+                              ? tr(lang, "✓ Установлен", "✓ Installed")
+                              : tr(lang, "Не найден", "Missing")}
+                          </span>
+                        </div>
+                        <div className="card-meta">
+                          <div>
+                            {lang === "en"
+                              ? item.description_en
+                              : item.description_ru}
+                          </div>
+                          <div className="card-path" title={item.install_hint}>
+                            {item.install_method}: <code>{item.install_hint}</code>
+                          </div>
+                          {item.detected_path && (
+                            <div
+                              className="card-path"
+                              title={item.detected_path}
+                            >
+                              {item.detected_path}
+                            </div>
+                          )}
+                        </div>
+                        <div className="card-actions">
+                          {item.installable ? (
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={() => void handleInstallEnvironmentTool(item)}
+                              disabled={installingId !== null}
+                            >
+                              {isWorking
+                                ? tr(lang, "Установка...", "Installing...")
+                                : item.installed
+                                  ? tr(lang, "Обновить", "Update")
+                                  : tr(lang, "Установить", "Install")}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={() => void handleOpenExternalUrl(item.website_url)}
+                            >
+                              {tr(lang, "Скачать с сайта ↗", "Download ↗")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={() => void handleOpenExternalUrl(item.website_url)}
+                            title={item.website_url}
+                          >
+                            {tr(lang, "Сайт ↗", "Site ↗")}
+                          </button>
+                          {item.installed && item.engine_hint && (
+                            <button
+                              type="button"
+                              onClick={() => handleCreateProfileFromInstaller(item)}
+                            >
+                              {tr(lang, "+ Профиль", "+ Profile")}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </section>
+
+              {installResult && (
+                <div className="panel-box" style={{ marginTop: 10 }}>
+                  <div className="card-head">
+                    <strong>
+                      {installResult.name} ·{" "}
+                      {installResult.ok
+                        ? tr(lang, "Готово", "Success")
+                        : `${tr(lang, "Код", "Exit")}: ${installResult.exit_code}`}
+                    </strong>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => setInstallResult(null)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <pre className="agent-answer">
+                    {installResult.log ||
+                      (installResult.ok
+                        ? tr(lang, "Установка завершена.", "Completed.")
+                        : tr(lang, "Вывод пуст.", "No output."))}
+                  </pre>
+                </div>
+              )}
+            </>
+          )}
+
           {/* 6. ACTIVITY & LOGS SECTION */}
           {v3Section === "activity" && (
             <>
@@ -5870,6 +6181,7 @@ export default function App() {
                   ["team", tr(lang, "Перейти: Команда (задачи и Git Worktree)", "Go to: Team 2.0 (Tasks & Worktrees)")],
                   ["memory", tr(lang, "Перейти: Память и поиск", "Go to: Memory & Relay")],
                   ["store", tr(lang, "Перейти: AntiPod Store (скиллы и MCP)", "Go to: AntiPod Store (Skills & MCP)")],
+                  ["installer", tr(lang, "Перейти: Установщик IDE и AI-агентов", "Go to: IDE & AI Agents Installer")],
                   ["settings", tr(lang, "Перейти: Настройки и снимки", "Go to: Settings & Snapshots")],
                 ] as [V3Section, string][]
               )

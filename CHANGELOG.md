@@ -5,6 +5,17 @@
 
 ---
 
+## [v3.7.0] — 2027-01-01
+
+### Добавлено (Встроенный установщик IDE и AI-агентов)
+- **Раздел «Установщик» (`installer.rs` + GUI `Установщик` / `Installer`):** скачав только **AntiPod** на чистый ПК, можно проверить наличие и установить в 1 клик:
+  - **AI-IDE:** Google Antigravity (`Google.Antigravity`), Cursor (`Anysphere.Cursor`), Kiro (`Amazon.Kiro`), Visual Studio Code (`Microsoft.VisualStudioCode`), Windsurf (официальная страница загрузки).
+  - **CLI-агенты:** Claude Code (`Anthropic.ClaudeCode` / `npm`), OpenAI Codex CLI (`@openai/codex`), Gemini CLI (`@google/gemini-cli`), OpenCode CLI (`Anomaly.OpenCode` / `npm`), Goose CLI (`AgenticAIFoundation.gooseCLI`), Aider (`uv` / `pip`), DeepCode CLI для DeepSeek (`@vegamo/deepcode-cli`).
+  - **Локальный AI и среда:** Ollama (`Ollama.Ollama`), Git for Windows (`Git.Git`), Node.js LTS (`OpenJS.NodeJS.LTS`), `uv` (`astral-sh.uv`).
+- **Скачивание через Пул прокси:** выбор любого прокси из пула для `winget --proxy`, `npm` и `uv`/`pip` через `ProxyBridge`, плюс кнопка **«+ Профиль»** сразу после установки агента.
+
+---
+
 ## [v3.6.1] — 2026-12-31
 
 ### Исправлено (Сворачивание в системный трей Windows)

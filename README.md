@@ -214,11 +214,20 @@ Click any section below to expand full details and configuration options:
 
 </details>
 
+<details>
+<summary><b>15. Built-in IDE &amp; AI Agents Installer with Proxy Support (`v3.7.0`)</b></summary>
+<br>
+
+- **All-in-One Environment Setup (`Installer` tab):** Install **Google Antigravity**, **Cursor**, **Kiro**, **VS Code**, **Windsurf**, **Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**, **OpenCode CLI**, **Goose CLI**, **Aider**, **DeepCode CLI (DeepSeek)**, **Ollama**, **Git**, **Node.js LTS**, and **`uv`** directly from AntiPod on a fresh Windows machine (`winget`, `npm`, `uv`/`pip`, or official download).
+- **Proxy Pool Routing:** Select any HTTP/HTTPS/SOCKS5 proxy from your Pool to route `winget --proxy`, `npm`, and `uv` installs through `ProxyBridge`, then click **+ Profile** right on any installed card.
+
+</details>
+
 ---
 
 ## 🚀 Quick Start
 
-1. Download the latest **`AntiPod-v3.6.1-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
+1. Download the latest **`AntiPod-v3.7.0-windows-x64-portable.zip`** from [Releases](https://github.com/pirotehnikng-cloud/antipod/releases/latest) and extract it to a folder (e.g. `C:\AntiPod`).
 2. *(Optional)* Keep `portable.flag` next to `AntiPod.exe` to run in portable mode.
 3. Launch `AntiPod.exe`.
 4. *(For Antidetect Browser users)* Open **Settings → Antidetect Browser (Local API)**, select your provider (MostLogin, AdsPower, Dolphin{anty}, Octo, GoLogin, BitBrowser, Undetectable, Linken Sphere, or Multilogin), enter your API token if required, and click **Load Profiles**.

@@ -2018,6 +2018,38 @@ async fn run_api_agent_task(
 }
 
 #[tauri::command]
+fn list_installer_items() -> Result<Vec<antipod_core::InstallerItemStatus>, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    Ok(antipod_core::scan_installable_tools(&cfg))
+}
+
+#[tauri::command]
+async fn install_environment_tool(
+    id: String,
+    proxy_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<antipod_core::InstallRunResult, String> {
+    let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
+    let local_proxy = resolve_agent_proxy_url(&state, &cfg, proxy_id.as_deref())?;
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        antipod_core::install_tool(&cfg, &id, local_proxy.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Ошибка потока установщика: {e}"))?
+    .map_err(|e| e.to_string())?;
+    append_log(
+        &state,
+        format!(
+            "Установщик ({}): {} (exit {})",
+            res.name,
+            if res.ok { "OK" } else { "ошибка" },
+            res.exit_code
+        ),
+    );
+    Ok(res)
+}
+
+#[tauri::command]
 fn open_releases() -> Result<(), String> {
     open_url_in_browser(RELEASES_URL)
 }
@@ -2232,6 +2264,8 @@ pub fn run() {
             install_store_item,
             uninstall_store_item,
             save_custom_skill,
+            list_installer_items,
+            install_environment_tool,
             list_agent_tasks,
             create_agent_task,
             claim_agent_task,

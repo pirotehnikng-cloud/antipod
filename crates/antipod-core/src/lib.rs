@@ -3,6 +3,7 @@ pub mod api_agent;
 pub mod browser;
 pub mod config;
 pub mod discovery;
+pub mod installer;
 pub mod isolation;
 pub mod job;
 pub mod launcher;
@@ -41,6 +42,9 @@ pub use config::{
 pub use api_agent::{
     import_custom_models_providers, run_api_agent, test_api_provider, AgentStepTrace,
     ApiAgentRunRequest, ApiAgentRunResult, ApiProviderTestResult,
+};
+pub use installer::{
+    install_tool, scan_installable_tools, InstallRunResult, InstallerItemStatus,
 };
 pub use isolation::{
     clear_profile_cache, connect_profile_ssh, disconnect_profile_ssh, import_system_account,

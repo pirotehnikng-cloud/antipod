@@ -147,6 +147,7 @@ export const NAV_LABELS: Record<
   | "team"
   | "memory"
   | "store"
+  | "installer"
   | "activity"
   | "settings",
   { ru: string; en: string; tipRu: string; tipEn: string }
@@ -192,6 +193,12 @@ export const NAV_LABELS: Record<
     en: "Store",
     tipRu: "Каталог скиллов (SKILL.md) и MCP-серверов",
     tipEn: "Catalog of SKILL.md workflows and MCP servers",
+  },
+  installer: {
+    ru: "Установщик",
+    en: "Installer",
+    tipRu: "Установка Google Antigravity, Cursor, Claude Code, Codex, Gemini CLI, Ollama и Git в 1 клик (с выбором прокси)",
+    tipEn: "1-click setup for Google Antigravity, Cursor, Claude Code, Codex, Gemini CLI, Ollama, and Git (with proxy support)",
   },
   activity: {
     ru: "Активность",
