@@ -1,5 +1,5 @@
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Serialize;
@@ -36,10 +36,31 @@ pub struct InstallRunResult {
 }
 
 #[derive(Clone, Copy)]
+enum DirectFallback {
+    Exe {
+        url: &'static str,
+        file_name: &'static str,
+    },
+    Msi {
+        url: &'static str,
+        file_name: &'static str,
+    },
+    ZipToLocalBin {
+        url: &'static str,
+        exe_name: &'static str,
+    },
+    BinaryToLocalBin {
+        url: &'static str,
+        exe_name: &'static str,
+    },
+}
+
+#[derive(Clone, Copy)]
 enum InstallStrategy {
     Winget {
         id: &'static str,
         npm_fallback: Option<&'static str>,
+        direct_fallback: Option<DirectFallback>,
     },
     Npm(&'static str),
     UvOrPip(&'static str),
@@ -78,6 +99,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Google.Antigravity",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Exe {
+                url: "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.43.1-4643048328658944/windows-x64/Antigravity-x64.exe",
+                file_name: "Antigravity-x64.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id Google.Antigravity -e",
@@ -99,6 +124,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Anysphere.Cursor",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Exe {
+                url: "https://downloads.cursor.com/production/7dd8d6c50e5b31703f6680c0f888041fe403ee92/win32/x64/user-setup/CursorUserSetup-x64-3.37.9.exe",
+                file_name: "CursorUserSetup-x64.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id Anysphere.Cursor -e",
@@ -119,6 +148,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Amazon.Kiro",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Exe {
+                url: "https://prod.download.desktop.kiro.dev/releases/stable/win32-x64/signed/1.7.124/kiro-ide-1.7.124-stable-win32-x64.exe",
+                file_name: "KiroSetup-x64.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id Amazon.Kiro -e",
@@ -140,6 +173,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Microsoft.VisualStudioCode",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Exe {
+                url: "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user",
+                file_name: "VSCodeUserSetup-x64.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id Microsoft.VisualStudioCode -e",
@@ -178,6 +215,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Anthropic.ClaudeCode",
             npm_fallback: Some("@anthropic-ai/claude-code"),
+            direct_fallback: Some(DirectFallback::BinaryToLocalBin {
+                url: "https://downloads.claude.ai/claude-code-releases/2.1.356/win32-x64/claude.exe",
+                exe_name: "claude.exe",
+            }),
         },
         install_method: "winget / npm",
         install_hint: "winget install --id Anthropic.ClaudeCode -e",
@@ -226,6 +267,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Anomaly.OpenCode",
             npm_fallback: Some("opencode-ai"),
+            direct_fallback: Some(DirectFallback::ZipToLocalBin {
+                url: "https://github.com/anomalyco/opencode/releases/latest/download/opencode-windows-x64.zip",
+                exe_name: "opencode.exe",
+            }),
         },
         install_method: "winget / npm",
         install_hint: "winget install --id Anomaly.OpenCode -e",
@@ -244,6 +289,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "AgenticAIFoundation.gooseCLI",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::ZipToLocalBin {
+                url: "https://github.com/aaif-goose/goose/releases/latest/download/goose-x86_64-pc-windows-msvc.zip",
+                exe_name: "goose.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id AgenticAIFoundation.gooseCLI -e",
@@ -298,6 +347,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Ollama.Ollama",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Exe {
+                url: "https://ollama.com/download/OllamaSetup.exe",
+                file_name: "OllamaSetup.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id Ollama.Ollama -e",
@@ -319,6 +372,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "Git.Git",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Exe {
+                url: "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
+                file_name: "Git-64-bit.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id Git.Git -e",
@@ -340,6 +397,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "OpenJS.NodeJS.LTS",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::Msi {
+                url: "https://nodejs.org/dist/v26.15.1/node-v26.15.1-x64.msi",
+                file_name: "node-lts-x64.msi",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id OpenJS.NodeJS.LTS -e",
@@ -358,6 +419,10 @@ const CATALOG: &[ToolSpec] = &[
         strategy: InstallStrategy::Winget {
             id: "astral-sh.uv",
             npm_fallback: None,
+            direct_fallback: Some(DirectFallback::ZipToLocalBin {
+                url: "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-pc-windows-msvc.zip",
+                exe_name: "uv.exe",
+            }),
         },
         install_method: "winget",
         install_hint: "winget install --id astral-sh.uv -e",
@@ -403,14 +468,37 @@ fn extra_search_dirs() -> Vec<PathBuf> {
                 }
             }
         }
+        dirs.push(local_pb.join("Microsoft").join("WindowsApps"));
     }
     dirs
 }
 
+fn path_exists_or_alias(p: &Path) -> bool {
+    if p.is_file() {
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(meta) = std::fs::symlink_metadata(p) {
+            return !meta.is_dir();
+        }
+    }
+    false
+}
+
 fn find_in_path_list(binaries: &[&str], path_val: &str, extra_dirs: &[PathBuf]) -> Option<PathBuf> {
     for dir in env::split_paths(path_val).chain(extra_dirs.iter().cloned()) {
+        let dir_lower = dir.to_string_lossy().to_ascii_lowercase();
+        let is_windows_apps = dir_lower.ends_with("\\windowsapps") || dir_lower.ends_with("/windowsapps");
         for bin in binaries {
             let cand = dir.join(bin);
+            if is_windows_apps {
+                // Skip dummy Store stub for python.exe/python3.exe while allowing real Store aliases like winget.exe
+                if bin.eq_ignore_ascii_case("winget.exe") && path_exists_or_alias(&cand) {
+                    return Some(cand);
+                }
+                continue;
+            }
             if cand.is_file() {
                 return Some(cand);
             }
@@ -505,9 +593,27 @@ fn run_captured(mut cmd: Command) -> Result<(bool, i32, String), CoreError> {
 }
 
 fn find_winget_exe() -> Option<PathBuf> {
+    if let Ok(local) = env::var("LOCALAPPDATA") {
+        let alias = PathBuf::from(local)
+            .join("Microsoft")
+            .join("WindowsApps")
+            .join("winget.exe");
+        if path_exists_or_alias(&alias) {
+            return Some(alias);
+        }
+    }
     let path_val = env::var("PATH").unwrap_or_default();
     let extras = extra_search_dirs();
-    find_in_path_list(&["winget.exe"], &path_val, &extras)
+    if let Some(found) = find_in_path_list(&["winget.exe"], &path_val, &extras) {
+        return Some(found);
+    }
+    let mut probe = Command::new("winget");
+    probe.arg("--version");
+    configure_hidden_windows(&mut probe);
+    if probe.output().map(|o| o.status.success()).unwrap_or(false) {
+        return Some(PathBuf::from("winget"));
+    }
+    None
 }
 
 fn find_npm_exe() -> Option<PathBuf> {
@@ -523,6 +629,17 @@ fn find_uv_exe() -> Option<PathBuf> {
     let path_val = env::var("PATH").unwrap_or_default();
     let extras = extra_search_dirs();
     find_in_path_list(&["uv.exe"], &path_val, &extras)
+}
+
+fn winget_output_is_already_installed(exit_code: i32, log: &str) -> bool {
+    if exit_code == -1978335189 {
+        return true;
+    }
+    let low = log.to_ascii_lowercase();
+    low.contains("already installed")
+        || low.contains("no available upgrade found")
+        || low.contains("не найдено применимых обновлений")
+        || low.contains("уже установлен")
 }
 
 fn run_winget_install(package_id: &str, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
@@ -544,7 +661,103 @@ fn run_winget_install(package_id: &str, proxy_url: Option<&str>) -> Result<(bool
         cmd.args(["--proxy", px]);
     }
     apply_proxy_env(&mut cmd, proxy_url);
-    run_captured(cmd)
+    let (ok, code, log) = run_captured(cmd)?;
+    let normalized_ok = ok || winget_output_is_already_installed(code, &log);
+    Ok((normalized_ok, if normalized_ok { 0 } else { code }, log))
+}
+
+fn curl_download_to(url: &str, dest: &Path, proxy_url: Option<&str>) -> Result<String, CoreError> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut cmd = Command::new("curl");
+    cmd.args(["-fSL", "--ssl-no-revoke", "--connect-timeout", "20", "--max-time", "600"]);
+    if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.args(["--proxy", px]);
+    }
+    cmd.arg(url).arg("-o").arg(dest);
+    let (ok, code, log) = run_captured(cmd)?;
+    if !ok {
+        return Err(CoreError::Process(format!(
+            "Ошибка скачивания {url} (код {code}): {log}"
+        )));
+    }
+    Ok(log)
+}
+
+fn local_bin_dir() -> Result<PathBuf, CoreError> {
+    let profile = env::var("USERPROFILE")
+        .map_err(|_| CoreError::Config("USERPROFILE не задан".to_string()))?;
+    let dir = PathBuf::from(profile).join(".local").join("bin");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn run_direct_fallback(fb: DirectFallback, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
+    let stage = env::temp_dir().join(format!("antipod_direct_inst_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&stage);
+    match fb {
+        DirectFallback::Exe { url, file_name } => {
+            let exe_path = stage.join(file_name);
+            let dl_log = curl_download_to(url, &exe_path, proxy_url)?;
+            let mut cmd = Command::new(&exe_path);
+            cmd.args(["/SILENT", "/NORESTART"]);
+            let (ok, code, run_log) = run_captured(cmd)?;
+            if !ok {
+                let interactive = Command::new(&exe_path);
+                let (ok2, code2, log2) = run_captured(interactive)?;
+                return Ok((ok2, code2, format!("Direct download OK ({file_name})\n{dl_log}\n{run_log}\n{log2}")));
+            }
+            Ok((true, 0, format!("Установлено напрямую ({file_name})\n{dl_log}\n{run_log}")))
+        }
+        DirectFallback::Msi { url, file_name } => {
+            let msi_path = stage.join(file_name);
+            let dl_log = curl_download_to(url, &msi_path, proxy_url)?;
+            let mut cmd = Command::new("msiexec");
+            cmd.arg("/i").arg(&msi_path).arg("/passive").arg("/norestart");
+            let (ok, code, run_log) = run_captured(cmd)?;
+            Ok((ok, code, format!("MSI ({file_name})\n{dl_log}\n{run_log}")))
+        }
+        DirectFallback::BinaryToLocalBin { url, exe_name } => {
+            let bin_dir = local_bin_dir()?;
+            let target = bin_dir.join(exe_name);
+            let dl_log = curl_download_to(url, &target, proxy_url)?;
+            Ok((
+                target.is_file(),
+                0,
+                format!("Скачан бинарник в {}\n{dl_log}", target.display()),
+            ))
+        }
+        DirectFallback::ZipToLocalBin { url, exe_name } => {
+            let zip_path = stage.join("pkg.zip");
+            let extract_dir = stage.join("unzipped");
+            let dl_log = curl_download_to(url, &zip_path, proxy_url)?;
+            let _ = std::fs::create_dir_all(&extract_dir);
+            let bin_dir = local_bin_dir()?;
+            let ps_esc = |s: &Path| s.to_string_lossy().replace('\'', "''");
+            let script = format!(
+                "$ErrorActionPreference = 'Stop'; \
+                 Expand-Archive -Path '{}' -DestinationPath '{}' -Force; \
+                 $f = Get-ChildItem -Path '{}' -Filter '{}' -Recurse | Select-Object -First 1; \
+                 if (-not $f) {{ throw 'Не найден файл {} в архиве' }}; \
+                 Copy-Item -Path $f.FullName -Destination '{}' -Force",
+                ps_esc(&zip_path),
+                ps_esc(&extract_dir),
+                ps_esc(&extract_dir),
+                exe_name,
+                exe_name,
+                ps_esc(&bin_dir.join(exe_name)),
+            );
+            let mut cmd = Command::new("powershell");
+            cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+            let (ok, code, run_log) = run_captured(cmd)?;
+            Ok((
+                ok,
+                code,
+                format!("Распакован в {}\n{dl_log}\n{run_log}", bin_dir.join(exe_name).display()),
+            ))
+        }
+    }
 }
 
 fn run_npm_install(pkg: &str, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
@@ -598,24 +811,45 @@ pub fn install_tool(
         .ok_or_else(|| CoreError::Config(format!("Неизвестный пакет '{id}'")))?;
 
     let (ok, exit_code, log) = match spec.strategy {
-        InstallStrategy::Winget { id: winget_id, npm_fallback } => {
+        InstallStrategy::Winget {
+            id: winget_id,
+            npm_fallback,
+            direct_fallback,
+        } => {
             match run_winget_install(winget_id, proxy_url) {
                 Ok(res) if res.0 => res,
                 Ok(res) => {
                     if let Some(npm_pkg) = npm_fallback {
-                        let npm_res = run_npm_install(npm_pkg, proxy_url)?;
-                        (
-                            npm_res.0,
-                            npm_res.1,
-                            format!("winget exit {}:\n{}\n\n--- npm fallback ---\n{}", res.1, res.2, npm_res.2),
-                        )
+                        if let Ok(npm_res) = run_npm_install(npm_pkg, proxy_url) {
+                            (
+                                npm_res.0,
+                                npm_res.1,
+                                format!("winget exit {}:\n{}\n\n--- npm fallback ---\n{}", res.1, res.2, npm_res.2),
+                            )
+                        } else if let Some(fb) = direct_fallback {
+                            let fb_res = run_direct_fallback(fb, proxy_url)?;
+                            (fb_res.0, fb_res.1, format!("winget exit {}:\n{}\n\n--- direct fallback ---\n{}", res.1, res.2, fb_res.2))
+                        } else {
+                            res
+                        }
+                    } else if let Some(fb) = direct_fallback {
+                        let fb_res = run_direct_fallback(fb, proxy_url)?;
+                        (fb_res.0, fb_res.1, format!("winget exit {}:\n{}\n\n--- direct fallback ---\n{}", res.1, res.2, fb_res.2))
                     } else {
                         res
                     }
                 }
                 Err(e) => {
                     if let Some(npm_pkg) = npm_fallback {
-                        run_npm_install(npm_pkg, proxy_url)?
+                        if let Ok(npm_res) = run_npm_install(npm_pkg, proxy_url) {
+                            npm_res
+                        } else if let Some(fb) = direct_fallback {
+                            run_direct_fallback(fb, proxy_url)?
+                        } else {
+                            return Err(e);
+                        }
+                    } else if let Some(fb) = direct_fallback {
+                        run_direct_fallback(fb, proxy_url)?
                     } else {
                         return Err(e);
                     }
@@ -688,5 +922,12 @@ mod tests {
         assert_eq!(found, Some(fake));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn winget_already_installed_helper_works() {
+        assert!(winget_output_is_already_installed(-1978335189, ""));
+        assert!(winget_output_is_already_installed(1, "No available upgrade found."));
+        assert!(!winget_output_is_already_installed(1, "Network error"));
     }
 }
