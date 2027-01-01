@@ -20,6 +20,7 @@ pub struct InstallerItemStatus {
     pub install_method: String,
     pub install_hint: String,
     pub website_url: String,
+    pub direct_url: Option<String>,
     pub engine_hint: Option<String>,
     pub command_hint: Option<String>,
     pub installable: bool,
@@ -546,6 +547,17 @@ pub fn scan_installable_tools(cfg: &AppConfig) -> Vec<InstallerItemStatus> {
                 install_method: spec.install_method.to_string(),
                 install_hint: spec.install_hint.to_string(),
                 website_url: spec.website_url.to_string(),
+                direct_url: match spec.strategy {
+                    InstallStrategy::Winget { direct_fallback: Some(fb), .. } => Some(
+                        match fb {
+                            DirectFallback::Exe { url, .. }
+                            | DirectFallback::Msi { url, .. }
+                            | DirectFallback::ZipToLocalBin { url, .. }
+                            | DirectFallback::BinaryToLocalBin { url, .. } => (*url).to_string(),
+                        }
+                    ),
+                    _ => None,
+                },
                 engine_hint: spec.engine_hint.map(ToString::to_string),
                 command_hint: spec.command_hint.map(ToString::to_string),
                 installable: !matches!(spec.strategy, InstallStrategy::WebsiteOnly),
@@ -593,6 +605,20 @@ fn run_captured(mut cmd: Command) -> Result<(bool, i32, String), CoreError> {
 }
 
 fn find_winget_exe() -> Option<PathBuf> {
+    if let Ok(pf) = env::var("ProgramFiles") {
+        let winapps = PathBuf::from(pf).join("WindowsApps");
+        if let Ok(entries) = std::fs::read_dir(winapps) {
+            for entry in entries.flatten() {
+                let dir_name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if dir_name.starts_with("microsoft.desktopappinstaller_") {
+                    let real_wg = entry.path().join("winget.exe");
+                    if real_wg.is_file() {
+                        return Some(real_wg);
+                    }
+                }
+            }
+        }
+    }
     if let Ok(local) = env::var("LOCALAPPDATA") {
         let alias = PathBuf::from(local)
             .join("Microsoft")
@@ -685,11 +711,15 @@ fn curl_download_to(url: &str, dest: &Path, proxy_url: Option<&str>) -> Result<S
         "-C",
         "-",
         "--connect-timeout",
-        "20",
+        "25",
+        "--retry",
+        "4",
+        "--retry-delay",
+        "2",
         "--speed-limit",
-        "1024",
+        "64",
         "--speed-time",
-        "45",
+        "180",
     ]);
     if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.args(["--proxy", px]);
@@ -697,13 +727,18 @@ fn curl_download_to(url: &str, dest: &Path, proxy_url: Option<&str>) -> Result<S
     cmd.arg(url).arg("-o").arg(dest);
     let (ok, code, log) = run_captured(cmd)?;
     if !ok {
-        let proxy_hint = if proxy_url.map(str::trim).unwrap_or("").is_empty() && (code == 28 || code == 7 || code == 35) {
-            " Совет: выберите рабочий прокси в списке сверху — CDN может резать скорость напрямую."
+        let has_proxy = !proxy_url.map(str::trim).unwrap_or("").is_empty();
+        let tip = if code == 28 || code == 7 || code == 35 || code == 56 {
+            if has_proxy {
+                " Совет: выбранный прокси не передаёт данные — попробуйте «Скачивать напрямую», другой прокси или кнопку «.exe ↗» для загрузки через браузер."
+            } else {
+                " Совет: CDN режет скорость напрямую — выберите быстрый прокси из списка сверху или нажмите «.exe ↗» для загрузки через браузер."
+            }
         } else {
             ""
         };
         return Err(CoreError::Process(format!(
-            "Ошибка скачивания {url} (код {code}): {log}{proxy_hint}"
+            "Ошибка скачивания {url} (код {code}): {log}{tip}"
         )));
     }
     Ok(log)
@@ -834,6 +869,7 @@ fn run_winget_with_fallbacks(
     let primary_note = match run_winget_install(winget_id, proxy_url, prefer_upgrade) {
         Ok(res) if res.0 => return Ok(res),
         Ok(res) => format!("winget (exit {}): {}", res.1, res.2),
+        Err(CoreError::BinaryNotFound(_)) => "winget не установлен -> прямая загрузка".to_string(),
         Err(e) => format!("winget: {e}"),
     };
 

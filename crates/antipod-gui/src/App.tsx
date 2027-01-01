@@ -98,6 +98,7 @@ interface InstallerItemStatus {
   install_method: string;
   install_hint: string;
   website_url: string;
+  direct_url: string | null;
   engine_hint: EngineKind | null;
   command_hint: string | null;
   installable: boolean;
@@ -498,7 +499,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.7.2");
+  const [appVersion, setAppVersion] = useState("3.7.3");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -5428,6 +5429,20 @@ export default function App() {
                           >
                             {tr(lang, "Сайт ↗", "Site ↗")}
                           </button>
+                          {item.direct_url && (
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick={() => void handleOpenExternalUrl(item.direct_url!)}
+                              title={tr(
+                                lang,
+                                "Скачать установщик напрямую через браузер",
+                                "Download installer directly in browser"
+                              )}
+                            >
+                              {tr(lang, "Файл ↗", "Direct ↗")}
+                            </button>
+                          )}
                           {item.installed && item.engine_hint && (
                             <button
                               type="button"
