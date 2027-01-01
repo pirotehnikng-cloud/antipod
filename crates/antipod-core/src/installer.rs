@@ -636,19 +636,19 @@ fn parse_total_bytes_from_headers(raw_headers: &str, resumed_from: u64) -> Optio
     let normalized = raw_headers.replace("\r\n", "\n");
     let last_block = normalized
         .split("\n\n")
-        .rev()
-        .find(|blk| {
+        .filter(|blk| {
             let trimmed = blk.trim();
             trimmed.starts_with("HTTP/")
                 && !trimmed.contains("Connection established")
                 && !trimmed.starts_with("HTTP/1.1 30")
                 && !trimmed.starts_with("HTTP/2 30")
         })
+        .last()
         .unwrap_or(&normalized);
 
     for line in last_block.lines() {
-        if let Some((_, rhs)) = line.split_once(':') {
-            let key = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+        if let Some((k, rhs)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
             let val = rhs.trim();
             if key == "content-range" {
                 if let Some((_, total_str)) = val.rsplit_once('/') {
@@ -693,9 +693,9 @@ fn spawn_pipe_collector<R: Read + Send + 'static>(
             tail.push_str(&chunk);
             if let Some(last_line) = tail
                 .split(['\n', '\r'])
-                .rev()
                 .map(str::trim)
-                .find(|s| s.chars().count() > 2 && !s.chars().all(|c| "-\\|/█░▓▒ ".contains(c)))
+                .filter(|s| s.chars().count() > 2 && !s.chars().all(|c| "-\\|/█░▓▒ ".contains(c)))
+                .last()
             {
                 let line_clean: String = last_line.chars().take(110).collect();
                 let pct = extract_percent_token(&line_clean);
@@ -1185,6 +1185,7 @@ fn run_uv_or_pip_install(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_winget_with_fallbacks(
     winget_id: &str,
     npm_fallback: Option<&'static str>,
