@@ -602,6 +602,19 @@ fn apply_proxy_env(cmd: &mut Command, proxy_url: Option<&str>) {
             .env("ALL_PROXY", px)
             .env("npm_config_proxy", px)
             .env("npm_config_https_proxy", px);
+    } else {
+        for key in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+            "npm_config_proxy",
+            "npm_config_https_proxy",
+        ] {
+            cmd.env_remove(key);
+        }
     }
 }
 
@@ -632,19 +645,43 @@ fn extract_percent_token(line: &str) -> Option<u8> {
     None
 }
 
-fn parse_total_bytes_from_headers(raw_headers: &str, resumed_from: u64) -> Option<u64> {
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ParsedDownloadHeaders {
+    status_code: Option<u16>,
+    total_bytes: Option<u64>,
+}
+
+fn parse_download_headers(raw_headers: &str, resumed_from: u64) -> ParsedDownloadHeaders {
     let normalized = raw_headers.replace("\r\n", "\n");
     let last_block = normalized
         .split("\n\n")
         .filter(|blk| {
             let trimmed = blk.trim();
-            trimmed.starts_with("HTTP/")
-                && !trimmed.contains("Connection established")
-                && !trimmed.starts_with("HTTP/1.1 30")
-                && !trimmed.starts_with("HTTP/2 30")
+            if !trimmed.starts_with("HTTP/") {
+                return false;
+            }
+            let first_line = trimmed.lines().next().unwrap_or("");
+            if first_line.to_ascii_lowercase().contains("connection established") {
+                return false;
+            }
+            let code = first_line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<u16>().ok());
+            !matches!(code, Some(300..=399))
         })
         .last()
         .unwrap_or(&normalized);
+
+    let status_code = last_block
+        .trim()
+        .lines()
+        .next()
+        .and_then(|first| first.split_whitespace().nth(1))
+        .and_then(|s| s.parse::<u16>().ok());
+
+    let mut content_range_total = None;
+    let mut content_length = None;
 
     for line in last_block.lines() {
         if let Some((k, rhs)) = line.split_once(':') {
@@ -654,25 +691,36 @@ fn parse_total_bytes_from_headers(raw_headers: &str, resumed_from: u64) -> Optio
                 if let Some((_, total_str)) = val.rsplit_once('/') {
                     if let Ok(total) = total_str.trim().parse::<u64>() {
                         if total > 0 {
-                            return Some(total);
+                            content_range_total = Some(total);
                         }
                     }
                 }
-            }
-        }
-    }
-    for line in last_block.lines() {
-        if let Some((k, rhs)) = line.split_once(':') {
-            if k.trim().eq_ignore_ascii_case("content-length") {
-                if let Ok(len) = rhs.trim().parse::<u64>() {
+            } else if key == "content-length" {
+                if let Ok(len) = val.parse::<u64>() {
                     if len > 0 {
-                        return Some(resumed_from.saturating_add(len));
+                        content_length = Some(len);
                     }
                 }
             }
         }
     }
-    None
+
+    let total_bytes = if let Some(total) = content_range_total {
+        Some(total)
+    } else if let Some(len) = content_length {
+        if status_code == Some(206) {
+            Some(resumed_from.saturating_add(len))
+        } else {
+            Some(len)
+        }
+    } else {
+        None
+    };
+
+    ParsedDownloadHeaders {
+        status_code,
+        total_bytes,
+    }
 }
 
 fn spawn_pipe_collector<R: Read + Send + 'static>(
@@ -892,125 +940,223 @@ fn curl_download_to(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let headers_path = dest.with_extension("headers.tmp");
+    let file_label = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("installer");
+    let part_path = PathBuf::from(format!("{}.part", dest.display()));
+    let headers_path = PathBuf::from(format!("{}.headers.tmp", dest.display()));
     let _ = std::fs::remove_file(&headers_path);
-    let initial_bytes = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
 
-    update_progress(progress, started, |p| {
-        p.stage = "downloading".to_string();
-        p.downloaded_bytes = initial_bytes;
-        p.total_bytes = None;
-        p.percent = None;
-        p.speed_bps = 0;
-        p.message = format!(
-            "Подключение к {}...",
-            dest.file_name().and_then(|n| n.to_str()).unwrap_or("installer")
-        );
-    });
+    const MAX_ATTEMPTS: usize = 4;
+    let mut last_log = String::new();
+    let mut last_code: i32 = 1;
 
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-fsSL",
-        "--ssl-no-revoke",
-        "-C",
-        "-",
-        "--connect-timeout",
-        "25",
-        "--retry",
-        "4",
-        "--retry-delay",
-        "2",
-        "--speed-limit",
-        "64",
-        "--speed-time",
-        "180",
-        "-D",
-    ]);
-    cmd.arg(&headers_path);
-    if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
-        cmd.args(["--proxy", px]);
-    }
-    cmd.arg(url).arg("-o").arg(dest);
+    for attempt in 1..=MAX_ATTEMPTS {
+        let _ = std::fs::remove_file(&headers_path);
+        let initial_bytes = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
 
-    configure_hidden_windows(&mut cmd);
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| CoreError::Process(format!("Не удалось запустить curl: {e}")))?;
-
-    let err_handle = child
-        .stderr
-        .take()
-        .map(|s| spawn_pipe_collector(s, None, started));
-    let out_handle = child
-        .stdout
-        .take()
-        .map(|s| spawn_pipe_collector(s, None, started));
-
-    let mut last_bytes = initial_bytes;
-    let mut last_tick = Instant::now();
-    let mut total_bytes: Option<u64> = None;
-
-    let status = loop {
-        if total_bytes.is_none() {
-            if let Ok(raw_hdr) = std::fs::read_to_string(&headers_path) {
-                total_bytes = parse_total_bytes_from_headers(&raw_hdr, initial_bytes);
-            }
-        }
-        let cur_bytes = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(initial_bytes);
-        let dt = last_tick.elapsed().as_secs_f64();
-        if dt >= 0.35 {
-            let delta = cur_bytes.saturating_sub(last_bytes);
-            let speed = ((delta as f64) / dt).max(0.0) as u64;
-            last_bytes = cur_bytes;
-            last_tick = Instant::now();
-            let pct = total_bytes
-                .filter(|t| *t > 0)
-                .map(|t| ((cur_bytes.saturating_mul(100)) / t).min(100) as u8);
-            update_progress(progress, started, |p| {
-                p.stage = "downloading".to_string();
-                p.downloaded_bytes = cur_bytes;
-                p.total_bytes = total_bytes;
-                p.percent = pct;
-                p.speed_bps = speed;
-                p.message = format!(
-                    "Скачивание {}",
-                    dest.file_name().and_then(|n| n.to_str()).unwrap_or("")
-                );
-            });
-        }
-
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) => thread::sleep(Duration::from_millis(250)),
-            Err(e) => {
-                let _ = std::fs::remove_file(&headers_path);
-                return Err(CoreError::Process(format!("Ошибка ожидания curl: {e}")));
-            }
-        }
-    };
-
-    let _ = std::fs::remove_file(&headers_path);
-    let stderr = err_handle.and_then(|h| h.join().ok()).unwrap_or_default();
-    let stdout = out_handle.and_then(|h| h.join().ok()).unwrap_or_default();
-    let log = if stderr.is_empty() { stdout } else { stderr };
-    let code = status.code().unwrap_or(if status.success() { 0 } else { 1 });
-    if !status.success() {
-        let has_proxy = !proxy_url.map(str::trim).unwrap_or("").is_empty();
-        let tip = if code == 28 || code == 7 || code == 35 || code == 56 {
-            if has_proxy {
-                " Совет: выбранный прокси не передаёт данные — попробуйте «Скачивать напрямую», другой прокси или кнопку «Файл ↗» для загрузки через браузер."
+        update_progress(progress, started, |p| {
+            p.stage = "downloading".to_string();
+            p.downloaded_bytes = initial_bytes;
+            p.total_bytes = None;
+            p.percent = None;
+            p.speed_bps = 0;
+            p.message = if attempt == 1 {
+                format!("Подключение к {file_label}...")
             } else {
-                " Совет: CDN режет скорость напрямую — выберите быстрый прокси из списка сверху или нажмите «Файл ↗» для загрузки через браузер."
-            }
+                format!("Повтор загрузки {file_label} (попытка {attempt}/{MAX_ATTEMPTS})...")
+            };
+        });
+
+        let mut cmd = Command::new("curl");
+        cmd.args(["-fsSL", "--ssl-no-revoke"]);
+        if initial_bytes > 0 {
+            cmd.args(["-C", "-"]);
+        }
+        cmd.args([
+            "--connect-timeout",
+            "25",
+            "--speed-limit",
+            "512",
+            "--speed-time",
+            "90",
+            "-D",
+        ]);
+        cmd.arg(&headers_path);
+        if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.args(["--proxy", px]);
         } else {
-            ""
+            cmd.args(["--noproxy", "*"]);
+        }
+        apply_proxy_env(&mut cmd, proxy_url);
+        cmd.arg(url).arg("-o").arg(&part_path);
+
+        configure_hidden_windows(&mut cmd);
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| CoreError::Process(format!("Не удалось запустить curl: {e}")))?;
+
+        let err_handle = child
+            .stderr
+            .take()
+            .map(|s| spawn_pipe_collector(s, None, started));
+        let out_handle = child
+            .stdout
+            .take()
+            .map(|s| spawn_pipe_collector(s, None, started));
+
+        let mut last_bytes = initial_bytes;
+        let mut last_tick = Instant::now();
+        let mut hdr = ParsedDownloadHeaders::default();
+        let mut reset_and_retry = false;
+
+        let status = loop {
+            if hdr.total_bytes.is_none() || hdr.status_code.is_none() {
+                if let Ok(raw_hdr) = std::fs::read_to_string(&headers_path) {
+                    hdr = parse_download_headers(&raw_hdr, initial_bytes);
+                }
+            }
+            let cur_bytes = std::fs::metadata(&part_path)
+                .map(|m| m.len())
+                .unwrap_or(initial_bytes);
+
+            if initial_bytes > 0 && hdr.status_code == Some(200) {
+                // Server ignored Range and restarted from byte 0: wipe partial file instead of appending/corrupting.
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&part_path);
+                reset_and_retry = true;
+                break None;
+            }
+            if let Some(t) = hdr.total_bytes.filter(|v| *v > 0) {
+                if cur_bytes > t {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_file(&part_path);
+                    reset_and_retry = true;
+                    break None;
+                }
+            }
+
+            let dt = last_tick.elapsed().as_secs_f64();
+            if dt >= 0.35 {
+                let delta = cur_bytes.saturating_sub(last_bytes);
+                let speed = ((delta as f64) / dt).max(0.0) as u64;
+                last_bytes = cur_bytes;
+                last_tick = Instant::now();
+                let pct = hdr
+                    .total_bytes
+                    .filter(|t| *t > 0)
+                    .map(|t| ((cur_bytes.min(t).saturating_mul(100)) / t) as u8);
+                update_progress(progress, started, |p| {
+                    p.stage = "downloading".to_string();
+                    p.downloaded_bytes = cur_bytes;
+                    p.total_bytes = hdr.total_bytes;
+                    p.percent = pct;
+                    p.speed_bps = speed;
+                    p.message = format!("Скачивание {file_label}");
+                });
+            }
+
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => thread::sleep(Duration::from_millis(250)),
+                Err(e) => {
+                    let _ = std::fs::remove_file(&headers_path);
+                    return Err(CoreError::Process(format!("Ошибка ожидания curl: {e}")));
+                }
+            }
         };
-        return Err(CoreError::Process(format!(
-            "Ошибка скачивания {url} (код {code}): {log}{tip}"
-        )));
+
+        if let Ok(raw_hdr) = std::fs::read_to_string(&headers_path) {
+            hdr = parse_download_headers(&raw_hdr, initial_bytes);
+        }
+        let _ = std::fs::remove_file(&headers_path);
+        let stderr = err_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        let stdout = out_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+        last_log = if stderr.is_empty() { stdout } else { stderr };
+
+        if reset_and_retry {
+            if attempt < MAX_ATTEMPTS {
+                thread::sleep(Duration::from_millis(600));
+                continue;
+            }
+            return Err(CoreError::Process(format!(
+                "Ошибка скачивания {url}: файл превысил ожидаемый размер или сервер не поддерживает докачку."
+            )));
+        }
+
+        let Some(status) = status else {
+            if attempt < MAX_ATTEMPTS {
+                continue;
+            }
+            break;
+        };
+        last_code = status.code().unwrap_or(if status.success() { 0 } else { 1 });
+
+        if status.success() {
+            if initial_bytes > 0 && hdr.status_code == Some(200) {
+                let _ = std::fs::remove_file(&part_path);
+                if attempt < MAX_ATTEMPTS {
+                    thread::sleep(Duration::from_millis(600));
+                    continue;
+                }
+                return Err(CoreError::Process(format!(
+                    "Ошибка скачивания {url}: сервер не поддержал докачку (вернул 200 OK)."
+                )));
+            }
+            let final_bytes = std::fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
+            if let Some(expected) = hdr.total_bytes.filter(|v| *v > 0) {
+                if final_bytes != expected {
+                    let _ = std::fs::remove_file(&part_path);
+                    last_log = format!(
+                        "Несовпадение размера файла ({final_bytes} != {expected} байт)."
+                    );
+                    if attempt < MAX_ATTEMPTS {
+                        thread::sleep(Duration::from_millis(1000));
+                        continue;
+                    }
+                    return Err(CoreError::Process(format!(
+                        "Ошибка скачивания {url}: {last_log}"
+                    )));
+                }
+            }
+            if dest.exists() {
+                let _ = std::fs::remove_file(dest);
+            }
+            if std::fs::rename(&part_path, dest).is_err() {
+                std::fs::copy(&part_path, dest)?;
+                let _ = std::fs::remove_file(&part_path);
+            }
+            return Ok(last_log);
+        }
+
+        if matches!(last_code, 33 | 36) || (initial_bytes > 0 && hdr.status_code == Some(200)) {
+            let _ = std::fs::remove_file(&part_path);
+        }
+        let retryable = matches!(last_code, 7 | 18 | 28 | 33 | 35 | 36 | 52 | 55 | 56 | 92);
+        if attempt < MAX_ATTEMPTS && retryable {
+            thread::sleep(Duration::from_millis(1500));
+            continue;
+        }
+        break;
     }
-    Ok(log)
+
+    let has_proxy = !proxy_url.map(str::trim).unwrap_or("").is_empty();
+    let tip = if matches!(last_code, 7 | 28 | 35 | 56) {
+        if has_proxy {
+            " Совет: выбранный прокси не передаёт данные — выберите «Скачивать напрямую (без прокси)», другой прокси или кнопку «Файл ↗» для загрузки через браузер."
+        } else {
+            " Совет: CDN режет скорость напрямую — выберите быстрый прокси из списка сверху или нажмите «Файл ↗» для загрузки через браузер."
+        }
+    } else {
+        ""
+    };
+    Err(CoreError::Process(format!(
+        "Ошибка скачивания {url} (код {last_code}): {last_log}{tip}"
+    )))
 }
 
 fn local_bin_dir() -> Result<PathBuf, CoreError> {
@@ -1383,10 +1529,22 @@ mod tests {
     #[test]
     fn header_parser_and_percent_extractor_work() {
         let hdr = "HTTP/1.0 200 Connection established\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
-        assert_eq!(parse_total_bytes_from_headers(hdr, 500), Some(1500));
+        assert_eq!(
+            parse_download_headers(hdr, 500),
+            ParsedDownloadHeaders {
+                status_code: Some(200),
+                total_bytes: Some(1000),
+            }
+        );
 
         let range_hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 500-999/2000\r\n\r\n";
-        assert_eq!(parse_total_bytes_from_headers(range_hdr, 500), Some(2000));
+        assert_eq!(
+            parse_download_headers(range_hdr, 500),
+            ParsedDownloadHeaders {
+                status_code: Some(206),
+                total_bytes: Some(2000),
+            }
+        );
 
         assert_eq!(extract_percent_token("Downloading 42% done"), Some(42));
         assert_eq!(extract_percent_token("No pct"), None);
