@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use antipod_core::{EngineKind, LaunchMode, ProfileConfig};
@@ -30,6 +30,7 @@ struct AppState {
     minimize_to_tray: AtomicBool,
     close_to_tray: AtomicBool,
     last_tray_restore: Mutex<Option<Instant>>,
+    install_progress: Arc<Mutex<antipod_core::InstallProgress>>,
 }
 
 impl Default for AppState {
@@ -41,6 +42,7 @@ impl Default for AppState {
             minimize_to_tray: AtomicBool::new(true),
             close_to_tray: AtomicBool::new(false),
             last_tray_restore: Mutex::new(None),
+            install_progress: Arc::new(Mutex::new(antipod_core::InstallProgress::default())),
         }
     }
 }
@@ -2024,6 +2026,15 @@ fn list_installer_items() -> Result<Vec<antipod_core::InstallerItemStatus>, Stri
 }
 
 #[tauri::command]
+fn get_installer_progress(state: State<'_, AppState>) -> antipod_core::InstallProgress {
+    state
+        .install_progress
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
 async fn install_environment_tool(
     id: String,
     proxy_id: Option<String>,
@@ -2031,8 +2042,14 @@ async fn install_environment_tool(
 ) -> Result<antipod_core::InstallRunResult, String> {
     let cfg = antipod_core::load_config().map_err(|e| e.to_string())?;
     let local_proxy = resolve_agent_proxy_url(&state, &cfg, proxy_id.as_deref())?;
+    let progress_arc = Arc::clone(&state.install_progress);
     let res = tauri::async_runtime::spawn_blocking(move || {
-        antipod_core::install_tool(&cfg, &id, local_proxy.as_deref())
+        antipod_core::install_tool_with_progress(
+            &cfg,
+            &id,
+            local_proxy.as_deref(),
+            Some(&progress_arc),
+        )
     })
     .await
     .map_err(|e| format!("Ошибка потока установщика: {e}"))?
@@ -2265,6 +2282,7 @@ pub fn run() {
             uninstall_store_item,
             save_custom_skill,
             list_installer_items,
+            get_installer_progress,
             install_environment_tool,
             list_agent_tasks,
             create_agent_task,

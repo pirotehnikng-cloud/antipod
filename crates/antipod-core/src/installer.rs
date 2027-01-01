@@ -1,6 +1,10 @@
 use std::env;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -34,6 +38,20 @@ pub struct InstallRunResult {
     pub exit_code: i32,
     pub log: String,
     pub detected_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct InstallProgress {
+    pub active: bool,
+    pub id: String,
+    pub name: String,
+    pub stage: String,
+    pub percent: Option<u8>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub speed_bps: u64,
+    pub elapsed_secs: u64,
+    pub message: String,
 }
 
 #[derive(Clone, Copy)]
@@ -587,21 +605,177 @@ fn apply_proxy_env(cmd: &mut Command, proxy_url: Option<&str>) {
     }
 }
 
-fn run_captured(mut cmd: Command) -> Result<(bool, i32, String), CoreError> {
+fn update_progress(
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+    f: impl FnOnce(&mut InstallProgress),
+) {
+    if let Some(arc) = progress {
+        if let Ok(mut guard) = arc.lock() {
+            guard.elapsed_secs = started.elapsed().as_secs();
+            f(&mut guard);
+        }
+    }
+}
+
+fn extract_percent_token(line: &str) -> Option<u8> {
+    for tok in line.split_whitespace() {
+        let trimmed = tok.trim_end_matches('%');
+        if tok.ends_with('%') {
+            if let Ok(val) = trimmed.parse::<u8>() {
+                if val <= 100 {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_total_bytes_from_headers(raw_headers: &str, resumed_from: u64) -> Option<u64> {
+    let normalized = raw_headers.replace("\r\n", "\n");
+    let last_block = normalized
+        .split("\n\n")
+        .rev()
+        .find(|blk| {
+            let trimmed = blk.trim();
+            trimmed.starts_with("HTTP/")
+                && !trimmed.contains("Connection established")
+                && !trimmed.starts_with("HTTP/1.1 30")
+                && !trimmed.starts_with("HTTP/2 30")
+        })
+        .unwrap_or(&normalized);
+
+    for line in last_block.lines() {
+        if let Some((_, rhs)) = line.split_once(':') {
+            let key = line.split(':').next().unwrap_or("").trim().to_ascii_lowercase();
+            let val = rhs.trim();
+            if key == "content-range" {
+                if let Some((_, total_str)) = val.rsplit_once('/') {
+                    if let Ok(total) = total_str.trim().parse::<u64>() {
+                        if total > 0 {
+                            return Some(total);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for line in last_block.lines() {
+        if let Some((k, rhs)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                if let Ok(len) = rhs.trim().parse::<u64>() {
+                    if len > 0 {
+                        return Some(resumed_from.saturating_add(len));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn spawn_pipe_collector<R: Read + Send + 'static>(
+    mut reader: R,
+    progress: Option<Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        let mut buf = [0u8; 2048];
+        let mut tail = String::new();
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&buf[..n]);
+            let chunk = String::from_utf8_lossy(&buf[..n]);
+            tail.push_str(&chunk);
+            if let Some(last_line) = tail
+                .split(['\n', '\r'])
+                .rev()
+                .map(str::trim)
+                .find(|s| s.chars().count() > 2 && !s.chars().all(|c| "-\\|/█░▓▒ ".contains(c)))
+            {
+                let line_clean: String = last_line.chars().take(110).collect();
+                let pct = extract_percent_token(&line_clean);
+                update_progress(progress.as_ref(), started, |p| {
+                    p.message = line_clean;
+                    if let Some(v) = pct {
+                        p.percent = Some(v);
+                    }
+                });
+            }
+            if tail.len() > 4096 {
+                let mut keep_from = tail.len().saturating_sub(1024);
+                while keep_from < tail.len() && !tail.is_char_boundary(keep_from) {
+                    keep_from += 1;
+                }
+                tail = tail[keep_from..].to_string();
+            }
+        }
+        String::from_utf8_lossy(&all).trim().to_string()
+    })
+}
+
+fn run_captured_with_progress(
+    mut cmd: Command,
+    stage: &str,
+    initial_msg: &str,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+) -> Result<(bool, i32, String), CoreError> {
+    update_progress(progress, started, |p| {
+        p.stage = stage.to_string();
+        p.percent = None;
+        p.speed_bps = 0;
+        p.message = initial_msg.to_string();
+    });
+
     configure_hidden_windows(&mut cmd);
-    let out = cmd
-        .output()
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
         .map_err(|e| CoreError::Process(format!("Не удалось запустить установщик: {e}")))?;
-    let code = out.status.code().unwrap_or(if out.status.success() { 0 } else { 1 });
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+
+    let out_handle = child
+        .stdout
+        .take()
+        .map(|s| spawn_pipe_collector(s, progress.cloned(), started));
+    let err_handle = child
+        .stderr
+        .take()
+        .map(|s| spawn_pipe_collector(s, progress.cloned(), started));
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                update_progress(progress, started, |_| {});
+                thread::sleep(Duration::from_millis(250));
+            }
+            Err(e) => {
+                return Err(CoreError::Process(format!(
+                    "Ошибка ожидания установщика: {e}"
+                )));
+            }
+        }
+    };
+
+    let stdout = out_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr = err_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let code = status.code().unwrap_or(if status.success() { 0 } else { 1 });
     let combined = match (stdout.is_empty(), stderr.is_empty()) {
         (true, true) => String::new(),
         (false, true) => stdout,
         (true, false) => stderr,
         (false, false) => format!("{stdout}\n{stderr}"),
     };
-    Ok((out.status.success(), code, combined))
+    Ok((status.success(), code, combined))
 }
 
 fn find_winget_exe() -> Option<PathBuf> {
@@ -675,6 +849,8 @@ fn run_winget_install(
     package_id: &str,
     proxy_url: Option<&str>,
     prefer_upgrade: bool,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
 ) -> Result<(bool, i32, String), CoreError> {
     let winget = find_winget_exe().ok_or_else(|| {
         CoreError::BinaryNotFound(
@@ -695,15 +871,43 @@ fn run_winget_install(
         cmd.args(["--proxy", px]);
     }
     apply_proxy_env(&mut cmd, proxy_url);
-    let (ok, code, log) = run_captured(cmd)?;
+    let action_msg = if prefer_upgrade {
+        format!("Запуск winget upgrade {package_id}...")
+    } else {
+        format!("Запуск winget install {package_id}...")
+    };
+    let (ok, code, log) =
+        run_captured_with_progress(cmd, "winget", &action_msg, progress, started)?;
     let normalized_ok = ok || winget_output_is_already_installed(code, &log);
     Ok((normalized_ok, if normalized_ok { 0 } else { code }, log))
 }
 
-fn curl_download_to(url: &str, dest: &Path, proxy_url: Option<&str>) -> Result<String, CoreError> {
+fn curl_download_to(
+    url: &str,
+    dest: &Path,
+    proxy_url: Option<&str>,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+) -> Result<String, CoreError> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let headers_path = dest.with_extension("headers.tmp");
+    let _ = std::fs::remove_file(&headers_path);
+    let initial_bytes = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+
+    update_progress(progress, started, |p| {
+        p.stage = "downloading".to_string();
+        p.downloaded_bytes = initial_bytes;
+        p.total_bytes = None;
+        p.percent = None;
+        p.speed_bps = 0;
+        p.message = format!(
+            "Подключение к {}...",
+            dest.file_name().and_then(|n| n.to_str()).unwrap_or("installer")
+        );
+    });
+
     let mut cmd = Command::new("curl");
     cmd.args([
         "-fsSL",
@@ -720,19 +924,84 @@ fn curl_download_to(url: &str, dest: &Path, proxy_url: Option<&str>) -> Result<S
         "64",
         "--speed-time",
         "180",
+        "-D",
     ]);
+    cmd.arg(&headers_path);
     if let Some(px) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) {
         cmd.args(["--proxy", px]);
     }
     cmd.arg(url).arg("-o").arg(dest);
-    let (ok, code, log) = run_captured(cmd)?;
-    if !ok {
+
+    configure_hidden_windows(&mut cmd);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| CoreError::Process(format!("Не удалось запустить curl: {e}")))?;
+
+    let err_handle = child
+        .stderr
+        .take()
+        .map(|s| spawn_pipe_collector(s, None, started));
+    let out_handle = child
+        .stdout
+        .take()
+        .map(|s| spawn_pipe_collector(s, None, started));
+
+    let mut last_bytes = initial_bytes;
+    let mut last_tick = Instant::now();
+    let mut total_bytes: Option<u64> = None;
+
+    let status = loop {
+        if total_bytes.is_none() {
+            if let Ok(raw_hdr) = std::fs::read_to_string(&headers_path) {
+                total_bytes = parse_total_bytes_from_headers(&raw_hdr, initial_bytes);
+            }
+        }
+        let cur_bytes = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(initial_bytes);
+        let dt = last_tick.elapsed().as_secs_f64();
+        if dt >= 0.35 {
+            let delta = cur_bytes.saturating_sub(last_bytes);
+            let speed = ((delta as f64) / dt).max(0.0) as u64;
+            last_bytes = cur_bytes;
+            last_tick = Instant::now();
+            let pct = total_bytes
+                .filter(|t| *t > 0)
+                .map(|t| ((cur_bytes.saturating_mul(100)) / t).min(100) as u8);
+            update_progress(progress, started, |p| {
+                p.stage = "downloading".to_string();
+                p.downloaded_bytes = cur_bytes;
+                p.total_bytes = total_bytes;
+                p.percent = pct;
+                p.speed_bps = speed;
+                p.message = format!(
+                    "Скачивание {}",
+                    dest.file_name().and_then(|n| n.to_str()).unwrap_or("")
+                );
+            });
+        }
+
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => thread::sleep(Duration::from_millis(250)),
+            Err(e) => {
+                let _ = std::fs::remove_file(&headers_path);
+                return Err(CoreError::Process(format!("Ошибка ожидания curl: {e}")));
+            }
+        }
+    };
+
+    let _ = std::fs::remove_file(&headers_path);
+    let stderr = err_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stdout = out_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+    let log = if stderr.is_empty() { stdout } else { stderr };
+    let code = status.code().unwrap_or(if status.success() { 0 } else { 1 });
+    if !status.success() {
         let has_proxy = !proxy_url.map(str::trim).unwrap_or("").is_empty();
         let tip = if code == 28 || code == 7 || code == 35 || code == 56 {
             if has_proxy {
-                " Совет: выбранный прокси не передаёт данные — попробуйте «Скачивать напрямую», другой прокси или кнопку «.exe ↗» для загрузки через браузер."
+                " Совет: выбранный прокси не передаёт данные — попробуйте «Скачивать напрямую», другой прокси или кнопку «Файл ↗» для загрузки через браузер."
             } else {
-                " Совет: CDN режет скорость напрямую — выберите быстрый прокси из списка сверху или нажмите «.exe ↗» для загрузки через браузер."
+                " Совет: CDN режет скорость напрямую — выберите быстрый прокси из списка сверху или нажмите «Файл ↗» для загрузки через браузер."
             }
         } else {
             ""
@@ -752,35 +1021,58 @@ fn local_bin_dir() -> Result<PathBuf, CoreError> {
     Ok(dir)
 }
 
-fn run_direct_fallback(fb: DirectFallback, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
+fn run_direct_fallback(
+    fb: DirectFallback,
+    proxy_url: Option<&str>,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+) -> Result<(bool, i32, String), CoreError> {
     let stage = env::temp_dir().join("antipod_inst_cache");
     let _ = std::fs::create_dir_all(&stage);
     match fb {
         DirectFallback::Exe { url, file_name } => {
             let exe_path = stage.join(file_name);
-            let dl_log = curl_download_to(url, &exe_path, proxy_url)?;
+            let dl_log = curl_download_to(url, &exe_path, proxy_url, progress, started)?;
             let mut cmd = Command::new(&exe_path);
             cmd.args(["/SILENT", "/NORESTART"]);
-            let (ok, code, run_log) = run_captured(cmd)?;
+            let (ok, code, run_log) = run_captured_with_progress(
+                cmd,
+                "installing",
+                &format!("Установка {file_name}..."),
+                progress,
+                started,
+            )?;
             if !ok {
                 let interactive = Command::new(&exe_path);
-                let (ok2, code2, log2) = run_captured(interactive)?;
+                let (ok2, code2, log2) = run_captured_with_progress(
+                    interactive,
+                    "installing",
+                    &format!("Ожидание мастера установки {file_name}..."),
+                    progress,
+                    started,
+                )?;
                 return Ok((ok2, code2, format!("Direct download OK ({file_name})\n{dl_log}\n{run_log}\n{log2}")));
             }
             Ok((true, 0, format!("Установлено напрямую ({file_name})\n{dl_log}\n{run_log}")))
         }
         DirectFallback::Msi { url, file_name } => {
             let msi_path = stage.join(file_name);
-            let dl_log = curl_download_to(url, &msi_path, proxy_url)?;
+            let dl_log = curl_download_to(url, &msi_path, proxy_url, progress, started)?;
             let mut cmd = Command::new("msiexec");
             cmd.arg("/i").arg(&msi_path).arg("/passive").arg("/norestart");
-            let (ok, code, run_log) = run_captured(cmd)?;
+            let (ok, code, run_log) = run_captured_with_progress(
+                cmd,
+                "installing",
+                &format!("Установка MSI {file_name}..."),
+                progress,
+                started,
+            )?;
             Ok((ok, code, format!("MSI ({file_name})\n{dl_log}\n{run_log}")))
         }
         DirectFallback::BinaryToLocalBin { url, exe_name } => {
             let bin_dir = local_bin_dir()?;
             let target = bin_dir.join(exe_name);
-            let dl_log = curl_download_to(url, &target, proxy_url)?;
+            let dl_log = curl_download_to(url, &target, proxy_url, progress, started)?;
             Ok((
                 target.is_file(),
                 0,
@@ -790,7 +1082,7 @@ fn run_direct_fallback(fb: DirectFallback, proxy_url: Option<&str>) -> Result<(b
         DirectFallback::ZipToLocalBin { url, exe_name } => {
             let zip_path = stage.join("pkg.zip");
             let extract_dir = stage.join("unzipped");
-            let dl_log = curl_download_to(url, &zip_path, proxy_url)?;
+            let dl_log = curl_download_to(url, &zip_path, proxy_url, progress, started)?;
             let _ = std::fs::create_dir_all(&extract_dir);
             let bin_dir = local_bin_dir()?;
             let ps_esc = |s: &Path| s.to_string_lossy().replace('\'', "''");
@@ -809,7 +1101,13 @@ fn run_direct_fallback(fb: DirectFallback, proxy_url: Option<&str>) -> Result<(b
             );
             let mut cmd = Command::new("powershell");
             cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]);
-            let (ok, code, run_log) = run_captured(cmd)?;
+            let (ok, code, run_log) = run_captured_with_progress(
+                cmd,
+                "extracting",
+                &format!("Распаковка {exe_name}..."),
+                progress,
+                started,
+            )?;
             Ok((
                 ok,
                 code,
@@ -819,7 +1117,12 @@ fn run_direct_fallback(fb: DirectFallback, proxy_url: Option<&str>) -> Result<(b
     }
 }
 
-fn run_npm_install(pkg: &str, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
+fn run_npm_install(
+    pkg: &str,
+    proxy_url: Option<&str>,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+) -> Result<(bool, i32, String), CoreError> {
     let npm = find_npm_exe().ok_or_else(|| {
         CoreError::BinaryNotFound(
             "npm не найден. Сначала установите «Node.js (LTS)» в разделе Установщик.".to_string(),
@@ -835,15 +1138,32 @@ fn run_npm_install(pkg: &str, proxy_url: Option<&str>) -> Result<(bool, i32, Str
         c
     };
     apply_proxy_env(&mut cmd, proxy_url);
-    run_captured(cmd)
+    run_captured_with_progress(
+        cmd,
+        "installing",
+        &format!("npm install -g {pkg}..."),
+        progress,
+        started,
+    )
 }
 
-fn run_uv_or_pip_install(pkg: &str, proxy_url: Option<&str>) -> Result<(bool, i32, String), CoreError> {
+fn run_uv_or_pip_install(
+    pkg: &str,
+    proxy_url: Option<&str>,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
+) -> Result<(bool, i32, String), CoreError> {
     if let Some(uv) = find_uv_exe() {
         let mut cmd = Command::new(uv);
         cmd.args(["tool", "install", "--upgrade", pkg]);
         apply_proxy_env(&mut cmd, proxy_url);
-        return run_captured(cmd);
+        return run_captured_with_progress(
+            cmd,
+            "installing",
+            &format!("uv tool install {pkg}..."),
+            progress,
+            started,
+        );
     }
 
     let path_val = env::var("PATH").unwrap_or_default();
@@ -856,7 +1176,13 @@ fn run_uv_or_pip_install(pkg: &str, proxy_url: Option<&str>) -> Result<(bool, i3
     let mut cmd = Command::new(python);
     cmd.args(["-m", "pip", "install", "--upgrade", pkg]);
     apply_proxy_env(&mut cmd, proxy_url);
-    run_captured(cmd)
+    run_captured_with_progress(
+        cmd,
+        "installing",
+        &format!("pip install {pkg}..."),
+        progress,
+        started,
+    )
 }
 
 fn run_winget_with_fallbacks(
@@ -865,8 +1191,16 @@ fn run_winget_with_fallbacks(
     direct_fallback: Option<DirectFallback>,
     proxy_url: Option<&str>,
     prefer_upgrade: bool,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+    started: Instant,
 ) -> Result<(bool, i32, String), CoreError> {
-    let primary_note = match run_winget_install(winget_id, proxy_url, prefer_upgrade) {
+    let primary_note = match run_winget_install(
+        winget_id,
+        proxy_url,
+        prefer_upgrade,
+        progress,
+        started,
+    ) {
         Ok(res) if res.0 => return Ok(res),
         Ok(res) => format!("winget (exit {}): {}", res.1, res.2),
         Err(CoreError::BinaryNotFound(_)) => "winget не установлен -> прямая загрузка".to_string(),
@@ -875,7 +1209,7 @@ fn run_winget_with_fallbacks(
 
     let mut notes = vec![primary_note];
     if let Some(npm_pkg) = npm_fallback {
-        match run_npm_install(npm_pkg, proxy_url) {
+        match run_npm_install(npm_pkg, proxy_url, progress, started) {
             Ok(res) if res.0 => {
                 notes.push(format!("npm fallback OK:\n{}", res.2));
                 return Ok((true, 0, notes.join("\n\n")));
@@ -886,7 +1220,7 @@ fn run_winget_with_fallbacks(
     }
 
     if let Some(fb) = direct_fallback {
-        match run_direct_fallback(fb, proxy_url) {
+        match run_direct_fallback(fb, proxy_url, progress, started) {
             Ok(res) => {
                 notes.push(format!("direct download:\n{}", res.2));
                 return Ok((res.0, res.1, notes.join("\n\n")));
@@ -903,13 +1237,35 @@ pub fn install_tool(
     id: &str,
     proxy_url: Option<&str>,
 ) -> Result<InstallRunResult, CoreError> {
+    install_tool_with_progress(cfg, id, proxy_url, None)
+}
+
+pub fn install_tool_with_progress(
+    cfg: &AppConfig,
+    id: &str,
+    proxy_url: Option<&str>,
+    progress: Option<&Arc<Mutex<InstallProgress>>>,
+) -> Result<InstallRunResult, CoreError> {
     let spec = CATALOG
         .iter()
         .find(|s| s.id == id.trim())
         .ok_or_else(|| CoreError::Config(format!("Неизвестный пакет '{id}'")))?;
 
+    let started = Instant::now();
+    update_progress(progress, started, |p| {
+        p.active = true;
+        p.id = spec.id.to_string();
+        p.name = spec.name.to_string();
+        p.stage = "preparing".to_string();
+        p.percent = None;
+        p.downloaded_bytes = 0;
+        p.total_bytes = None;
+        p.speed_bps = 0;
+        p.message = format!("Подготовка установки {}...", spec.name);
+    });
+
     let already_installed = detect_tool_path(spec, cfg).is_some();
-    let (ok, exit_code, log) = match spec.strategy {
+    let result = match spec.strategy {
         InstallStrategy::Winget {
             id: winget_id,
             npm_fallback,
@@ -920,16 +1276,43 @@ pub fn install_tool(
             direct_fallback,
             proxy_url,
             already_installed,
-        )?,
-        InstallStrategy::Npm(pkg) => run_npm_install(pkg, proxy_url)?,
-        InstallStrategy::UvOrPip(pkg) => run_uv_or_pip_install(pkg, proxy_url)?,
-        InstallStrategy::WebsiteOnly => {
-            return Err(CoreError::Config(format!(
-                "{} скачивается с официального сайта: {}",
-                spec.name, spec.website_url
-            )));
+            progress,
+            started,
+        ),
+        InstallStrategy::Npm(pkg) => run_npm_install(pkg, proxy_url, progress, started),
+        InstallStrategy::UvOrPip(pkg) => run_uv_or_pip_install(pkg, proxy_url, progress, started),
+        InstallStrategy::WebsiteOnly => Err(CoreError::Config(format!(
+            "{} скачивается с официального сайта: {}",
+            spec.name, spec.website_url
+        ))),
+    };
+
+    let (ok, exit_code, log) = match result {
+        Ok(val) => val,
+        Err(e) => {
+            update_progress(progress, started, |p| {
+                p.active = false;
+                p.stage = "error".to_string();
+                p.speed_bps = 0;
+                p.message = e.to_string();
+            });
+            return Err(e);
         }
     };
+
+    update_progress(progress, started, |p| {
+        p.active = false;
+        p.stage = if ok { "done".to_string() } else { "error".to_string() };
+        if ok {
+            p.percent = Some(100);
+        }
+        p.speed_bps = 0;
+        p.message = if ok {
+            format!("{} установлен", spec.name)
+        } else {
+            format!("Ошибка установки (код {exit_code})")
+        };
+    });
 
     let detected = detect_tool_path(spec, cfg).map(|p| p.to_string_lossy().to_string());
     let summary_log = if log.chars().count() > 6000 {
@@ -994,5 +1377,17 @@ mod tests {
         assert!(winget_output_is_already_installed(-1978335189, ""));
         assert!(winget_output_is_already_installed(1, "No available upgrade found."));
         assert!(!winget_output_is_already_installed(1, "Network error"));
+    }
+
+    #[test]
+    fn header_parser_and_percent_extractor_work() {
+        let hdr = "HTTP/1.0 200 Connection established\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
+        assert_eq!(parse_total_bytes_from_headers(hdr, 500), Some(1500));
+
+        let range_hdr = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 500-999/2000\r\n\r\n";
+        assert_eq!(parse_total_bytes_from_headers(range_hdr, 500), Some(2000));
+
+        assert_eq!(extract_percent_token("Downloading 42% done"), Some(42));
+        assert_eq!(extract_percent_token("No pct"), None);
     }
 }

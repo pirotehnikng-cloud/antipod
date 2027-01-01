@@ -113,6 +113,38 @@ interface InstallRunResult {
   detected_path: string | null;
 }
 
+interface InstallProgress {
+  active: boolean;
+  id: string;
+  name: string;
+  stage: string;
+  percent: number | null;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  speed_bps: number;
+  elapsed_secs: number;
+  message: string;
+}
+
+function formatBytesHuman(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (bytes >= 1024 * 1024) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (bytes >= 1024) {
+    return `${(bytes / 1024).toFixed(0)} KB`;
+  }
+  return `${bytes} B`;
+}
+
+function formatClockSecs(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 const API_PROVIDER_PRESETS: {
   label: string;
   name: string;
@@ -499,7 +531,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [appVersion, setAppVersion] = useState("3.7.3");
+  const [appVersion, setAppVersion] = useState("3.8.0");
   const [v3Section, setV3Section] = useState<V3Section>(() => {
     const saved = localStorage.getItem("antipod_v3_section");
     if (
@@ -559,9 +591,32 @@ export default function App() {
   >("all");
   const [installerProxyId, setInstallerProxyId] = useState("");
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [installProgress, setInstallProgress] = useState<InstallProgress | null>(
+    null
+  );
   const [installResult, setInstallResult] = useState<InstallRunResult | null>(
     null
   );
+
+  useEffect(() => {
+    if (!installingId) return;
+    let cancelled = false;
+    const poll = () => {
+      void invoke<InstallProgress>("get_installer_progress")
+        .then((p) => {
+          if (!cancelled && p.id) {
+            setInstallProgress(p);
+          }
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 350);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [installingId]);
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [editingWsId, setEditingWsId] = useState<string | null>(null);
   const [wsName, setWsName] = useState("");
@@ -1556,6 +1611,18 @@ export default function App() {
     }
     setInstallingId(item.id);
     setInstallResult(null);
+    setInstallProgress({
+      active: true,
+      id: item.id,
+      name: item.name,
+      stage: "preparing",
+      percent: null,
+      downloaded_bytes: 0,
+      total_bytes: null,
+      speed_bps: 0,
+      elapsed_secs: 0,
+      message: tr(lang, "Запуск установщика...", "Starting installer..."),
+    });
     setStatusMsg(
       tr(
         lang,
@@ -1589,6 +1656,7 @@ export default function App() {
       );
     } finally {
       setInstallingId(null);
+      setInstallProgress(null);
     }
   }
 
@@ -5349,6 +5417,70 @@ export default function App() {
                   </select>
                 </div>
               </div>
+
+              {(installingId !== null || installProgress?.active) &&
+                installProgress && (
+                  <div
+                    className="panel-box install-progress-card"
+                    style={{ marginTop: 10 }}
+                  >
+                    <div className="card-head">
+                      <div>
+                        <strong>
+                          {tr(lang, "Установка", "Installing")}:{" "}
+                          {installProgress.name}
+                        </strong>{" "}
+                        <span className="pill running">
+                          {installProgress.stage === "downloading"
+                            ? tr(lang, "Загрузка", "Downloading")
+                            : installProgress.stage === "winget"
+                              ? "winget"
+                              : installProgress.stage === "extracting"
+                                ? tr(lang, "Распаковка", "Extracting")
+                                : installProgress.stage === "installing"
+                                  ? tr(lang, "Установка", "Installing")
+                                  : tr(lang, "Подготовка", "Preparing")}
+                          {installProgress.percent !== null
+                            ? ` · ${installProgress.percent}%`
+                            : ""}
+                        </span>
+                      </div>
+                      <span className="card-path">
+                        ⏱ {formatClockSecs(installProgress.elapsed_secs)}
+                      </span>
+                    </div>
+                    <div className="install-progress-track">
+                      <div
+                        className={`install-progress-fill ${
+                          installProgress.percent === null
+                            ? "indeterminate"
+                            : ""
+                        }`}
+                        style={
+                          installProgress.percent !== null
+                            ? { width: `${Math.max(2, installProgress.percent)}%` }
+                            : undefined
+                        }
+                      />
+                    </div>
+                    <div className="store-meta-row">
+                      <span>{installProgress.message}</span>
+                      <span>
+                        {installProgress.downloaded_bytes > 0
+                          ? `${formatBytesHuman(installProgress.downloaded_bytes)}${
+                              installProgress.total_bytes
+                                ? ` / ${formatBytesHuman(installProgress.total_bytes)}`
+                                : ""
+                            }${
+                              installProgress.speed_bps > 0
+                                ? ` · ${formatBytesHuman(installProgress.speed_bps)}/s`
+                                : ""
+                            }`
+                          : tr(lang, "Идёт процесс...", "Working...")}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
               <section className="grid-v3" style={{ marginTop: 10 }}>
                 {installerItems

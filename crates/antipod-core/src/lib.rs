@@ -44,7 +44,8 @@ pub use api_agent::{
     ApiAgentRunRequest, ApiAgentRunResult, ApiProviderTestResult,
 };
 pub use installer::{
-    install_tool, scan_installable_tools, InstallRunResult, InstallerItemStatus,
+    install_tool, install_tool_with_progress, scan_installable_tools, InstallProgress,
+    InstallRunResult, InstallerItemStatus,
 };
 pub use isolation::{
     clear_profile_cache, connect_profile_ssh, disconnect_profile_ssh, import_system_account,
